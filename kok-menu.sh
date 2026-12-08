@@ -993,22 +993,47 @@ dnstt_setup() { # $1 = preset tunnel domain (optional, from CloudFlare flow)
     echo
     dnstt_ensure_binary || { echo -e "${R}DNSTT server binary is not ready. Setup stopped.${N}"; dnstt_log "ABORT binary not ready"; press_enter; return; }
     dnstt_log "binary ready"
-    echo -e "${C}🔐 Generating cryptographic keys...${N}"
-    "$DNSTT_BIN" -gen-key -privkey-file "$DNSTT_DIR/server.key" -pubkey-file "$DNSTT_DIR/server.pub" 2>/dev/null
-    if [ ! -s "$DNSTT_DIR/server.key" ] || [ ! -s "$DNSTT_DIR/server.pub" ]; then
-        # fallback: parse the printed keys and write the files ourselves
-        local out priv pub
-        out="$("$DNSTT_BIN" -gen-key 2>/dev/null)"
-        priv="$(printf '%s' "$out" | awk '/privkey/{print $2}' | head -1)"
-        pub="$(printf '%s' "$out" | awk '/pubkey/{print $2}' | head -1)"
-        [ -z "$priv" ] || [ -z "$pub" ] && { echo -e "${R}Key generation failed.${N}"; press_enter; return; }
-        printf '%s' "$priv" > "$DNSTT_DIR/server.key"
+    echo
+    echo -e "${W}DNSTT keys - the public key is what your customers enter in SlowDNS.${N}"
+    echo -e "  ${C}[ 1]${N} Generate a new key"
+    echo -e "  ${C}[ 2]${N} Use my own private key (paste it - the public key is derived from it)"
+    if [ -s "$DNSTT_DIR/server.key" ] && [ -s "$DNSTT_DIR/server.pub" ]; then
+        echo -e "  ${C}[ 3]${N} Keep the current key (public key stays the same)"
+    fi
+    local keychoice custom_priv pub
+    read -rp "👉 Enter your choice [1]: " keychoice; keychoice="${keychoice:-1}"
+    if [ "$keychoice" = "2" ]; then
+        read -rp "👉 Paste your DNSTT private key (64 hex characters): " custom_priv
+        custom_priv="$(printf '%s' "$custom_priv" | tr -d ' \t\r\n' | tr 'A-Z' 'a-z')"
+        if ! [[ "$custom_priv" =~ ^[0-9a-f]{64}$ ]]; then echo -e "${R}Invalid private key - it must be exactly 64 hex characters.${N}"; press_enter; return; fi
+        printf '%s' "$custom_priv" > "$DNSTT_DIR/server.key"
+        pub="$(dnstt_derive_pub "$custom_priv")"
+        if [ -z "$pub" ]; then pub="$(dnstt_pub_from_run "$DNSTT_DIR/server.key")"; fi
+        [ -z "$pub" ] && { echo -e "${R}Could not derive the public key from that private key.${N}"; press_enter; return; }
         printf '%s' "$pub" > "$DNSTT_DIR/server.pub"
-        echo "privkey written to $DNSTT_DIR/server.key"
-        echo "pubkey written to $DNSTT_DIR/server.pub"
+        echo -e "${G}Using your private key. Public key: $pub${N}"
+        dnstt_log "keys custom"
+    elif [ "$keychoice" = "3" ] && [ -s "$DNSTT_DIR/server.key" ] && [ -s "$DNSTT_DIR/server.pub" ]; then
+        echo -e "${G}Keeping the current key (public key unchanged).${N}"
+        dnstt_log "keys kept"
+    else
+        echo -e "${C}🔐 Generating cryptographic keys...${N}"
+        "$DNSTT_BIN" -gen-key -privkey-file "$DNSTT_DIR/server.key" -pubkey-file "$DNSTT_DIR/server.pub" 2>/dev/null
+        if [ ! -s "$DNSTT_DIR/server.key" ] || [ ! -s "$DNSTT_DIR/server.pub" ]; then
+            # fallback: parse the printed keys and write the files ourselves
+            local out priv pub2
+            out="$("$DNSTT_BIN" -gen-key 2>/dev/null)"
+            priv="$(printf '%s' "$out" | awk '/privkey/{print $2}' | head -1)"
+            pub2="$(printf '%s' "$out" | awk '/pubkey/{print $2}' | head -1)"
+            [ -z "$priv" ] || [ -z "$pub2" ] && { echo -e "${R}Key generation failed.${N}"; press_enter; return; }
+            printf '%s' "$priv" > "$DNSTT_DIR/server.key"
+            printf '%s' "$pub2" > "$DNSTT_DIR/server.pub"
+            echo "privkey written to $DNSTT_DIR/server.key"
+            echo "pubkey written to $DNSTT_DIR/server.pub"
+        fi
+        dnstt_log "keys generated"
     fi
     chmod 600 "$DNSTT_DIR/server.key"; chmod 644 "$DNSTT_DIR/server.pub"
-    dnstt_log "keys generated"
     echo
     echo -e "${C}📝 Creating systemd service...${N}"
     dnstt_write_unit "$domain" "$upstream" "$mtu"
