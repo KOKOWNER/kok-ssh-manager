@@ -432,6 +432,28 @@ else
   notok "T15 valid_domain / confirm_yn"
 fi
 
+# ---------- T21: restore_accounts restores DNSTT/DT Proxy keys ----------
+BK21="$TDIR/bk21"; mkdir -p "$BK21/etc/kok-manager/dnstt" "$BK21/etc/kok-manager/dtproxy"
+printf 'gina|ginapass|1700000000|1900000000|1|premium|0\nhenry|henrypass|1700000000|1900000000|1|premium|0\n' > "$BK21/etc/kok-manager/users.db"
+printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' > "$BK21/etc/kok-manager/dnstt/server.key"
+printf 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' > "$BK21/etc/kok-manager/dnstt/server.pub"
+printf 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc' > "$BK21/etc/kok-manager/dtproxy/server.key"
+printf 'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd' > "$BK21/etc/kok-manager/dtproxy/server.pub"
+tar -czf "$TDIR/backup21.tar.gz" -C "$BK21" etc/kok-manager/users.db etc/kok-manager/dnstt etc/kok-manager/dtproxy
+printf 'henry\n' >> "$STUB_USERS"
+rm -rf "$DNSTT_DIR" "$DTP_DIR"
+: > "$STUB_CALLS"
+printf '%s\ny\ny\n\n' "$TDIR/backup21.tar.gz" | restore_accounts > "$TDIR/t21.out" 2> "$TDIR/t21.err"
+if [ "$(cat "$DNSTT_DIR/server.key" 2>/dev/null)" = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ] \
+   && [ "$(cat "$DNSTT_DIR/server.pub" 2>/dev/null)" = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" ] \
+   && [ "$(cat "$DTP_DIR/server.key" 2>/dev/null)" = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc" ] \
+   && grep -q '^gina|' "$DB" && grep -q '^henry|' "$DB" \
+   && grep -q 'Keys restored:DNSTT DT Proxy' "$TDIR/t21.out"; then
+  ok "T21 restore_accounts: DNSTT + DT Proxy keys restored, accounts restored"
+else
+  notok "T21 restore keys (dnstt.key: '$(cat "$DNSTT_DIR/server.key" 2>/dev/null)', dtp.key: '$(cat "$DTP_DIR/server.key" 2>/dev/null)', out: '$(tail -3 "$TDIR/t21.out" | tr '\n' ';')')"
+fi
+
 echo
 echo "============================================================"
 echo "RESULT: $PASS passed, $FAIL failed"
