@@ -467,6 +467,18 @@ else
   notok "T22 header (plain: $(head -20 "$TDIR/t22.plain" | tr '\n' ';'))"
 fi
 
+# ---------- T23: print_main_menu colour style (default) ----------
+MENU_STYLE=colour print_main_menu > "$TDIR/t23.out" 2> "$TDIR/t23.err"
+sed 's/\x1b\[[0-9;]*m//g' "$TDIR/t23.out" > "$TDIR/t23.plain"
+if grep -q 'Create New User' "$TDIR/t23.plain" && grep -q 'Protocol Manager' "$TDIR/t23.plain" \
+   && grep -q 'DANGER ZONE' "$TDIR/t23.plain" && grep -q 'Uninstall Script' "$TDIR/t23.plain" \
+   && grep -qF "$(printf '\033[1;36mCreate New User')" "$TDIR/t23.out" \
+   && grep -qF "$(printf '\033[1;35mProtocol Manager')" "$TDIR/t23.out"; then
+  ok "T23 print_main_menu: colour style (cyan user labels, magenta protocol labels)"
+else
+  notok "T23 print_main_menu (plain: $(grep -c . "$TDIR/t23.plain") lines)"
+fi
+
 echo
 echo "============================================================"
 echo "RESULT: $PASS passed, $FAIL failed"
