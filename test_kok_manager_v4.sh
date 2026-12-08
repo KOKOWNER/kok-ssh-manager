@@ -454,6 +454,19 @@ else
   notok "T21 restore keys (dnstt.key: '$(cat "$DNSTT_DIR/server.key" 2>/dev/null)', dtp.key: '$(cat "$DTP_DIR/server.key" 2>/dev/null)', out: '$(tail -3 "$TDIR/t21.out" | tr '\n' ';')')"
 fi
 
+# ---------- T22: header renders the MOTD-style gradient banner ----------
+TERM=dumb header > "$TDIR/t22.out" 2> "$TDIR/t22.err"
+sed 's/\x1b\[[0-9;]*m//g' "$TDIR/t22.out" > "$TDIR/t22.plain"
+if grep -qF ' _  _____  _  __' "$TDIR/t22.plain" \
+   && grep -qF '|  \/  | /_\ | \| | /_\ / __| __| _ \' "$TDIR/t22.plain" \
+   && grep -q 'PREMIUM SSH & VPN SERVICES' "$TDIR/t22.plain" \
+   && grep -q 'SYSTEM INFO' "$TDIR/t22.plain" \
+   && grep -q '▌ OS' "$TDIR/t22.plain"; then
+  ok "T22 header: MOTD-style gradient banner + tagline + single-column system info"
+else
+  notok "T22 header (plain: $(head -20 "$TDIR/t22.plain" | tr '\n' ';'))"
+fi
+
 echo
 echo "============================================================"
 echo "RESULT: $PASS passed, $FAIL failed"
