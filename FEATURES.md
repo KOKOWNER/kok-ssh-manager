@@ -456,7 +456,10 @@ Source files read end to end: `kok-menu.sh` (2,080 lines), `install.sh`,
 - [ ] Code is reorganised into clearly-named sections/functions with English
       comments; no duplicated blocks (shared helpers: `confirm_yn`,
       `read_validated_*`, `db_*`, `lock_*`, `torrent_*` shared with the watchdog
-      via the same rule list, `svc_*` tags).
+      via the same rule list, `svc_*` tags, `stop_service_hard` — every
+      uninstall stops the service for real (stop, SIGKILL the unit, pkill the
+      process pattern) and verifies it is gone before reporting "removed",
+      so no orphan process keeps the menu showing (Active)).
 
 ## 23. Known unverifiable-in-sandbox items (kept as in v3, noted)
 
