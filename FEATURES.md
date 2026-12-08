@@ -148,7 +148,11 @@ Source files read end to end: `kok-menu.sh` (2,080 lines), `install.sh`,
       anything is written — the prompt warns it wants the PRIVATE key, not
       the public key from the details), [3] keep the current key
       (same public key; only offered when one exists). Keys land in
-      `server.key`/`server.pub` (600/644) with stdout-parse fallback. Writes unit (`dnstt.service`, `-udp :53`,
+      `server.key`/`server.pub` (600/644) with stdout-parse fallback.
+      Backup (option 16) also tars `dnstt/` + `dtproxy/` key dirs when they
+      exist (backup file chmod 600); restore (option 17) offers to put the
+      keys back and restarts the services, so the public key survives an
+      uninstall (T21 covers the restore). Writes unit (`dnstt.service`, `-udp :53`,
       `-privkey-file`, optional `-mtu`, `Restart=always`, `RestartSec=3`),
       saves `domain.txt` / `ns.txt` / `forward.txt` / `mtu.txt`, enables +
       restarts, reports success/failure, prints details.
