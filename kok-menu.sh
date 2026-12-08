@@ -417,7 +417,23 @@ header() {
     echo -e "${B}${bar}${N}"
 }
 
-section() { echo -e "${M}═══════ ✦ ${W}$1${M} ✦ ═══════${N}"; }
+# Print a full-width (60) section divider. $1 = title, $2 = colour,
+# $3 = title's visible cell width (emoji count as 2 cells).
+section() {
+    local title="$1" col="$2" vw="$3" tw=60
+    local inner=$(( vw + 6 )) left right dl dr
+    left=$(( (tw - inner) / 2 )); right=$(( tw - inner - left ))
+    printf -v dl '%*s' "$left" ''; dl="${dl// /═}"
+    printf -v dr '%*s' "$right" ''; dr="${dr// /═}"
+    printf '%b%s ✦ %b%s%b ✦ %s%b\n' "$col" "$dl" "$W" "$title" "$col" "$dr" "$N"
+}
+
+# Print one two-option menu row. $1 = bar colour, $2 = label colour,
+# $3/$4 = left number/label, $5/$6 = right number/label.
+menu_row() {
+    printf " %b▌%b %b[%2s]%b %b%-28s%b  %b[%2s]%b %b%s%b\n" \
+        "$1" "$N" "$Y" "$3" "$N" "$2" "$4" "$N" "$Y" "$5" "$N" "$2" "$6" "$N"
+}
 
 show_account_info() {
     echo -e "${C}----------------------------------------${N}"
@@ -2264,30 +2280,43 @@ uninstall() {
     exit 0
 }
 
+# Print the main menu (header + sections). Label colour follows MENU_STYLE:
+# "clean" = white labels, "colour" = labels in the section colour.
+print_main_menu() {
+    local l1 l2 l3 ld1 ld2
+    if [ "${MENU_STYLE:-colour}" = "colour" ]; then
+        l1="$C"; l2="$M"; l3="$G"; ld1="$R"; ld2="$G"
+    else
+        l1="$W"; l2="$W"; l3="$W"; ld1="$W"; ld2="$W"
+    fi
+    header
+    section "👤  USER MANAGEMENT" "$C" 19
+    menu_row "$C" "$l1" "1" "Create New User" "5" "Unlock User Account"
+    menu_row "$C" "$l1" "2" "Delete User" "6" "Edit User Details"
+    menu_row "$C" "$l1" "3" "Renew User Account" "7" "List Managed Users"
+    menu_row "$C" "$l1" "4" "Lock User Account" "8" "Generate Client Config"
+    echo
+    section "🌐  VPN & PROTOCOLS" "$M" 19
+    menu_row "$M" "$l2" "9" "Protocol Manager" "11" "Traffic Monitor (Lite)"
+    menu_row "$M" "$l2" "10" "DT Proxy Manager" "12" "Block Torrent (Anti-P2P)"
+    echo
+    section "⚙️   SYSTEM SETTINGS" "$G" 20
+    menu_row "$G" "$l3" "13" "CloudFlare Free Domain" "16" "Backup User Data"
+    menu_row "$G" "$l3" "14" "SSH Banner Config" "17" "Restore User Data"
+    menu_row "$G" "$l3" "15" "Auto-Reboot Task" "18" "Cleanup Expired Users"
+    echo
+    section "🔥  DANGER ZONE" "$R" 15
+    printf " %b▌%b %b[%2s]%b %b%-28s%b  %b[%2s]%b %b%s%b\n" \
+        "$R" "$N" "$R" "99" "$N" "$ld1" "Uninstall Script" "$N" "$G" "0" "$N" "$ld2" "Exit" "$N"
+    echo
+}
+
 # ---------- 14. Main menu ----------
 [ "$(id -u)" = "0" ] || { echo -e "${R}Please run as root (sudo menu).${N}"; exit 1; }
 check_activation
 
 while true; do
-    header
-    section "👤  USER MANAGEMENT"
-    printf " ${M}▌${N} ${Y}[%2s]${N} ${G}%-28s${N}  ${Y}[%2s]${N} ${G}%s${N}\n" "1" "Create New User" "5" "Unlock User Account"
-    printf " ${M}▌${N} ${Y}[%2s]${N} ${G}%-28s${N}  ${Y}[%2s]${N} ${G}%s${N}\n" "2" "Delete User" "6" "Edit User Details"
-    printf " ${M}▌${N} ${Y}[%2s]${N} ${G}%-28s${N}  ${Y}[%2s]${N} ${G}%s${N}\n" "3" "Renew User Account" "7" "List Managed Users"
-    printf " ${M}▌${N} ${Y}[%2s]${N} ${G}%-28s${N}  ${Y}[%2s]${N} ${G}%s${N}\n" "4" "Lock User Account" "8" "Generate Client Config"
-    echo
-    section "🌐  VPN & PROTOCOLS"
-    printf " ${M}▌${N} ${Y}[%2s]${N} ${G}%-28s${N}  ${Y}[%2s]${N} ${G}%s${N}\n" "9" "Protocol Manager" "11" "Traffic Monitor (Lite)"
-    printf " ${M}▌${N} ${Y}[%2s]${N} ${G}%-28s${N}  ${Y}[%2s]${N} ${G}%s${N}\n" "10" "DT Proxy Manager" "12" "Block Torrent (Anti-P2P)"
-    echo
-    section "⚙️   SYSTEM SETTINGS"
-    printf " ${M}▌${N} ${Y}[%2s]${N} ${G}%-28s${N}  ${Y}[%2s]${N} ${G}%s${N}\n" "13" "CloudFlare Free Domain" "16" "Backup User Data"
-    printf " ${M}▌${N} ${Y}[%2s]${N} ${G}%-28s${N}  ${Y}[%2s]${N} ${G}%s${N}\n" "14" "SSH Banner Config" "17" "Restore User Data"
-    printf " ${M}▌${N} ${Y}[%2s]${N} ${G}%-28s${N}  ${Y}[%2s]${N} ${G}%s${N}\n" "15" "Auto-Reboot Task" "18" "Cleanup Expired Users"
-    echo
-    echo -e "${R}═══════ ✦ ${W}🔥  DANGER ZONE${R} ✦ ═══════${N}"
-    printf " ${R}▌${N} ${R}[%2s]${N} ${G}%-28s${N}  ${Y}[%2s]${N} ${G}%s${N}\n" "99" "Uninstall Script" "0" "Exit"
-    echo
+    print_main_menu
     printf "${Y}➤${N} ${W}Select an option:${N} "; read -r choice
     case "$choice" in
         1) create_account ;;
