@@ -1003,15 +1003,21 @@ dnstt_setup() { # $1 = preset tunnel domain (optional, from CloudFlare flow)
     local keychoice custom_priv pub
     read -rp "👉 Enter your choice [1]: " keychoice; keychoice="${keychoice:-1}"
     if [ "$keychoice" = "2" ]; then
+        echo -e "${Y}Paste the PRIVATE key (the one in server.key) - NOT the public key shown in the details.${N}"
         read -rp "👉 Paste your DNSTT private key (64 hex characters): " custom_priv
         custom_priv="$(printf '%s' "$custom_priv" | tr -d ' \t\r\n' | tr 'A-Z' 'a-z')"
         if ! [[ "$custom_priv" =~ ^[0-9a-f]{64}$ ]]; then echo -e "${R}Invalid private key - it must be exactly 64 hex characters.${N}"; press_enter; return; fi
-        printf '%s' "$custom_priv" > "$DNSTT_DIR/server.key"
+        local tmpkey
+        tmpkey="$(mktemp)"
+        printf '%s' "$custom_priv" > "$tmpkey"; chmod 600 "$tmpkey"
         pub="$(dnstt_derive_pub "$custom_priv")"
-        if [ -z "$pub" ]; then pub="$(dnstt_pub_from_run "$DNSTT_DIR/server.key")"; fi
+        if [ -z "$pub" ]; then pub="$(dnstt_pub_from_run "$tmpkey")"; fi
+        rm -f "$tmpkey"
         [ -z "$pub" ] && { echo -e "${R}Could not derive the public key from that private key.${N}"; press_enter; return; }
+        echo -e "${C}That private key gives public key: ${G}$pub${N}"
+        confirm_yn "Use this key? [y/N]: " || { echo "Cancelled - key NOT changed."; press_enter; return; }
+        printf '%s' "$custom_priv" > "$DNSTT_DIR/server.key"
         printf '%s' "$pub" > "$DNSTT_DIR/server.pub"
-        echo -e "${G}Using your private key. Public key: $pub${N}"
         dnstt_log "keys custom"
     elif [ "$keychoice" = "3" ] && [ -s "$DNSTT_DIR/server.key" ] && [ -s "$DNSTT_DIR/server.pub" ]; then
         echo -e "${G}Keeping the current key (public key unchanged).${N}"
