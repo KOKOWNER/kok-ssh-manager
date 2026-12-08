@@ -144,7 +144,9 @@ Source files read end to end: `kok-menu.sh` (2,080 lines), `install.sh`,
       dotted, valid chars). MTU prompt (100-9000, else default).
       `dnstt_ensure_binary`, then a key choice: [1] generate a new key,
       [2] paste your own 64-hex private key (public key derived from it via
-      `dnstt_derive_pub`, probe-run fallback), [3] keep the current key
+      `dnstt_derive_pub`, probe-run fallback, shown for confirmation before
+      anything is written — the prompt warns it wants the PRIVATE key, not
+      the public key from the details), [3] keep the current key
       (same public key; only offered when one exists). Keys land in
       `server.key`/`server.pub` (600/644) with stdout-parse fallback. Writes unit (`dnstt.service`, `-udp :53`,
       `-privkey-file`, optional `-mtu`, `Restart=always`, `RestartSec=3`),
