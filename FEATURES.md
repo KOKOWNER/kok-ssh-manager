@@ -142,8 +142,11 @@ Source files read end to end: `kok-menu.sh` (2,080 lines), `install.sh`,
       auto (parent domain -> `ns<rand6>.<parent>` / `tun<rand6>.<parent>`) or
       custom (nameserver + tunnel domain). Domain validation (lowercase,
       dotted, valid chars). MTU prompt (100-9000, else default).
-      `dnstt_ensure_binary`, `-gen-key` to `server.key`/`server.pub` (600/644)
-      with stdout-parse fallback. Writes unit (`dnstt.service`, `-udp :53`,
+      `dnstt_ensure_binary`, then a key choice: [1] generate a new key,
+      [2] paste your own 64-hex private key (public key derived from it via
+      `dnstt_derive_pub`, probe-run fallback), [3] keep the current key
+      (same public key; only offered when one exists). Keys land in
+      `server.key`/`server.pub` (600/644) with stdout-parse fallback. Writes unit (`dnstt.service`, `-udp :53`,
       `-privkey-file`, optional `-mtu`, `Restart=always`, `RestartSec=3`),
       saves `domain.txt` / `ns.txt` / `forward.txt` / `mtu.txt`, enables +
       restarts, reports success/failure, prints details.
