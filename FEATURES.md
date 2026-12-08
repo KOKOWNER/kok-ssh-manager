@@ -421,7 +421,7 @@ Source files read end to end: `kok-menu.sh` (2,080 lines), `install.sh`,
       armv5 `50111b11f222fdbe814a0b710e89b7091ce193cd88191ef444f13952469b01c3`,
       armv6 `1be1de9e57bc143547a74e59a88fa34ebd794ab5d08c1ad0f87d2cf2b51bd851`.
 - [ ] dnstt-server + falconproxy: user's own tools-v1 release
-      `https://github.com/KOKOWNER/kok-manager/releases/download/tools-v1`
+      `https://github.com/KOKOWNER/kok-ssh-manager/releases/download/tools-v1`
       (dnstt binary verified by functional smoke test — no published checksum).
 - [ ] `verify_sha256 <file> <expected>`: deletes the file on mismatch.
 - [ ] `verify_elf <file>`: non-empty + ELF magic `7f454c46`.
