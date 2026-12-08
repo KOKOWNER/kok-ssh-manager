@@ -128,8 +128,12 @@ Source files read end to end: `kok-menu.sh` (2,080 lines), `install.sh`,
 - [ ] `pub_ip`: `curl https://ifconfig.me` (4 s timeout), fallback `hostname -I`.
 - [ ] `ssh_port`: `sshd -T` first, then `sshd_config` `Port`, default 22.
 - [ ] `ssh_service`: `sshd` if its unit exists, else `ssh` (init.d fallback).
-- [ ] Header: ASCII-art KOK / MANAGER banner, system info (OS, uptime, memory %,
-      managed users, online sessions, load 1m), 4 sections, two-per-row layout.
+- [ ] Header: MOTD-style figlet "small" banner (like the Contabo login banner)
+      with a per-column 256-colour gradient — KOK gold -> orange -> pink,
+      MANAGER cyan -> blue -> violet — centred in min(terminal width, 60),
+      then tagline / Developed by / License lines, then a single-column
+      system info block (OS, uptime, memory %, sessions, managed users,
+      load 1m) so nothing wraps on narrow phone terminals (T22).
 
 ## 6. DNSTT (SlowDNS) — menu option 7, `dnstt_menu`
 
