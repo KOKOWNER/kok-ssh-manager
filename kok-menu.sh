@@ -784,7 +784,13 @@ dnstt_ensure_binary() {
     echo -e "${C}📥 Downloading pre-compiled DNSTT server binary...${N}"
     echo -e "${C}ℹ Detected $(uname -m) (${arch:-unknown}) architecture.${N}"
     if [ -n "$arch" ]; then
-        curl -fsSL --max-time 180 "$DNSTT_REL/dnstt-server-linux-$arch" -o "$DNSTT_BIN" 2>/dev/null && chmod +x "$DNSTT_BIN"
+        if curl -fsSL --max-time 180 "$DNSTT_REL/dnstt-server-linux-$arch" -o "$DNSTT_BIN" 2>/tmp/kok-dnstt-curl.err; then
+            chmod +x "$DNSTT_BIN"
+        else
+            echo -e "${R}Download failed: $DNSTT_REL/dnstt-server-linux-$arch${N}"
+            head -2 /tmp/kok-dnstt-curl.err 2>/dev/null || true
+            dnstt_log "ABORT binary download failed: $DNSTT_REL/dnstt-server-linux-$arch"
+        fi
     fi
     # The tools-v1 mirror publishes no checksum, so the binary is verified by
     # a functional smoke test instead (ELF + real -gen-key run).
@@ -895,9 +901,13 @@ valid_domain() { # $1 domain (lowercase, dotted, valid chars)
     [[ "$1" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] && [[ "$1" == *.* ]]
 }
 
+# Log DNSTT setup steps so a failed run leaves a readable trail.
+dnstt_log() { printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$CONF_DIR/dnstt-setup.log" 2>/dev/null; }
+
 dnstt_setup() { # $1 = preset tunnel domain (optional, from CloudFlare flow)
     echo -e "${M}--- 📡 DNSTT (DNS Tunnel) Management ---${N}"
     mkdir -p "$DNSTT_DIR"; chmod 700 "$DNSTT_DIR"
+    dnstt_log "setup start"
     local preset="$1" fchoice upstream fwdlabel mode ns_domain domain mtu parent rand
     # migrate the legacy v2 units (kok-dnstt + iptables redirect), if present
     if [ -f /etc/systemd/system/kok-dnstt.service ]; then
@@ -922,6 +932,9 @@ dnstt_setup() { # $1 = preset tunnel domain (optional, from CloudFlare flow)
     echo -e "${C}🔍 Checking if port 53 (UDP) is available...${N}"
     if ss -lun 2>/dev/null | awk '{print $5}' | grep -qE ':53$'; then
         echo -e "${R}❌ Port 53 (UDP) is still in use by another process. Setup stopped.${N}"
+        echo -e "${Y}Holding processes:${N}"
+        ss -ulnp 2>/dev/null | grep ':53' || true
+        dnstt_log "ABORT port 53 still held: $(ss -ulnp 2>/dev/null | grep ':53' | tr '\n' ';')"
         press_enter; return
     fi
     echo -e "${G}✅ Port 53 (UDP) is free to use.${N}"
@@ -974,7 +987,8 @@ dnstt_setup() { # $1 = preset tunnel domain (optional, from CloudFlare flow)
         echo -e "${Y}Invalid MTU - using default.${N}"; mtu=""
     fi
     echo
-    dnstt_ensure_binary || { echo -e "${R}DNSTT server binary is not ready. Setup stopped.${N}"; press_enter; return; }
+    dnstt_ensure_binary || { echo -e "${R}DNSTT server binary is not ready. Setup stopped.${N}"; dnstt_log "ABORT binary not ready"; press_enter; return; }
+    dnstt_log "binary ready"
     echo -e "${C}🔐 Generating cryptographic keys...${N}"
     "$DNSTT_BIN" -gen-key -privkey-file "$DNSTT_DIR/server.key" -pubkey-file "$DNSTT_DIR/server.pub" 2>/dev/null
     if [ ! -s "$DNSTT_DIR/server.key" ] || [ ! -s "$DNSTT_DIR/server.pub" ]; then
@@ -990,6 +1004,7 @@ dnstt_setup() { # $1 = preset tunnel domain (optional, from CloudFlare flow)
         echo "pubkey written to $DNSTT_DIR/server.pub"
     fi
     chmod 600 "$DNSTT_DIR/server.key"; chmod 644 "$DNSTT_DIR/server.pub"
+    dnstt_log "keys generated"
     echo
     echo -e "${C}📝 Creating systemd service...${N}"
     dnstt_write_unit "$domain" "$upstream" "$mtu"
@@ -1005,10 +1020,14 @@ dnstt_setup() { # $1 = preset tunnel domain (optional, from CloudFlare flow)
     echo
     if systemctl is-active --quiet dnstt.service 2>/dev/null; then
         echo -e "${G}✅ SUCCESS: DNSTT has been installed and started!${N}"
+        dnstt_log "SUCCESS domain=$domain forward=$fwdlabel"
         echo
         dnstt_details
     else
-        echo -e "${R}❌ DNSTT service did not start - check: systemctl status dnstt${N}"
+        echo -e "${R}❌ DNSTT service did not start:${N}"
+        systemctl status dnstt.service --no-pager 2>/dev/null | head -20 || true
+        journalctl -u dnstt.service --no-pager -n 15 2>/dev/null | tail -15 || true
+        dnstt_log "ABORT service did not start domain=$domain"
     fi
     press_enter
 }
