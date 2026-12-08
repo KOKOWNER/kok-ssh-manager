@@ -301,8 +301,12 @@ acct_status() {
 }
 
 pub_ip() {
+    # Prefer IPv4: phones and injectors often cannot reach the VPS over IPv6,
+    # and ifconfig.me returns whichever family the server's outbound route uses.
     local ip
-    ip="$(curl -s --max-time 4 https://ifconfig.me 2>/dev/null)"
+    ip="$(curl -4 -s --max-time 4 https://ifconfig.me 2>/dev/null)"
+    if [ -z "$ip" ]; then ip="$(curl -s --max-time 4 https://ifconfig.me 2>/dev/null)"; fi
+    if [ -z "$ip" ]; then ip="$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -m1 -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$')"; fi
     if [ -z "$ip" ]; then ip="$(hostname -I 2>/dev/null | awk '{print $1}')"; fi
     echo "${ip:-unknown}"
 }
