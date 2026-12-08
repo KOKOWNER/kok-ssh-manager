@@ -1079,11 +1079,33 @@ dnstt_restart() {
     press_enter
 }
 
+stop_service_hard() { # stop_service_hard <unit> [process-pattern]
+    # Stops a service for real and verifies it. A plain `disable --now` can
+    # silently fail (unit file deleted, process ignoring SIGTERM) and leave an
+    # orphan process running while the menu still shows (Active).
+    # Returns 0 only when the unit is inactive AND no process matches.
+    local unit="$1" pat="${2:-$1}"
+    systemctl stop "$unit" >/dev/null 2>&1 || true
+    sleep 1
+    if systemctl is-active --quiet "$unit" 2>/dev/null; then
+        systemctl kill --signal=SIGKILL "$unit" >/dev/null 2>&1 || true
+        sleep 1
+    fi
+    if systemctl is-active --quiet "$unit" 2>/dev/null || pgrep -f "$pat" >/dev/null 2>&1; then
+        pkill -KILL -f "$pat" >/dev/null 2>&1 || true
+        sleep 1
+    fi
+    systemctl disable "$unit" >/dev/null 2>&1 || true
+    ! systemctl is-active --quiet "$unit" 2>/dev/null && ! pgrep -f "$pat" >/dev/null 2>&1
+}
+
 dnstt_remove() {
     confirm_yn "Remove DNSTT completely? [y/N]: " || { echo "Cancelled."; press_enter; return; }
-    systemctl disable --now dnstt.service >/dev/null 2>&1
+    local stopped=1
+    stop_service_hard dnstt.service "dnstt/server.key" || stopped=0
+    stop_service_hard kok-dnstt.service "dnstt/server.key" || stopped=0
+    systemctl disable --now kok-dnstt-fw.service >/dev/null 2>&1 || true
     rm -f /etc/systemd/system/dnstt.service
-    systemctl disable --now kok-dnstt.service kok-dnstt-fw.service >/dev/null 2>&1
     rm -f /etc/systemd/system/kok-dnstt.service /etc/systemd/system/kok-dnstt-fw.service
     systemctl daemon-reload 2>/dev/null
     dnstt_fw_del
@@ -1091,7 +1113,11 @@ dnstt_remove() {
     rm -rf "$DNSTT_DIR"
     rm -f "$DNSTT_BIN"
     log "DNSTT removed"
-    echo -e "${G}DNSTT removed (systemd-resolved restored if it was stopped).${N}"
+    if [ "$stopped" = "1" ]; then
+        echo -e "${G}DNSTT removed (systemd-resolved restored if it was stopped).${N}"
+    else
+        echo -e "${R}DNSTT files removed but the service process is still running - check: systemctl status dnstt.service ; pgrep -af dnstt-server${N}"
+    fi
     press_enter
 }
 
@@ -1239,11 +1265,12 @@ dtproxy_menu() {
             2) systemctl restart kok-dtproxy.service 2>/dev/null && echo -e "${G}Restarted.${N}" || echo -e "${R}Restart failed.${N}"; press_enter ;;
             3)
                 if confirm_yn "Remove DT Proxy? [y/N]: "; then
-                    systemctl disable --now kok-dtproxy.service >/dev/null 2>&1
+                    local dtstopped=1
+                    stop_service_hard kok-dtproxy.service "dtproxy/server.key" || dtstopped=0
                     rm -f /etc/systemd/system/kok-dtproxy.service
                     systemctl daemon-reload 2>/dev/null
                     rm -rf "$DTP_DIR"
-                    echo -e "${G}DT Proxy removed.${N}"
+                    if [ "$dtstopped" = "1" ]; then echo -e "${G}DT Proxy removed.${N}"; else echo -e "${R}DT Proxy files removed but its process is still running - check: pgrep -af dnstt-server${N}"; fi
                 else echo "Cancelled."; fi
                 press_enter ;;
             0) return ;;
@@ -1332,10 +1359,13 @@ EOF
 }
 
 badvpn_uninstall() {
-    systemctl disable --now badvpn-udpgw.service >/dev/null 2>&1
+    local stopped=1
+    stop_service_hard badvpn-udpgw.service "badvpn-udpgw" || stopped=0
     rm -f /etc/systemd/system/badvpn-udpgw.service /usr/local/bin/badvpn-udpgw
     systemctl daemon-reload 2>/dev/null
-    echo -e "${G}badvpn removed.${N}"; log "BADVPN uninstall"; press_enter
+    log "BADVPN uninstall"
+    if [ "$stopped" = "1" ]; then echo -e "${G}badvpn removed.${N}"; else echo -e "${R}badvpn files removed but its process is still running - check: pgrep -af badvpn-udpgw${N}"; fi
+    press_enter
 }
 
 # --- udp-custom (HTTP Custom UDP tunnel) ---
@@ -1390,11 +1420,14 @@ EOF
 }
 
 udpcustom_uninstall() {
-    systemctl disable --now udp-custom.service >/dev/null 2>&1
+    local stopped=1
+    stop_service_hard udp-custom.service "udp-custom" || stopped=0
     rm -f /etc/systemd/system/udp-custom.service
     systemctl daemon-reload 2>/dev/null
     rm -rf /root/udp
-    echo -e "${G}udp-custom removed.${N}"; log "UDPCUSTOM uninstall"; press_enter
+    log "UDPCUSTOM uninstall"
+    if [ "$stopped" = "1" ]; then echo -e "${G}udp-custom removed.${N}"; else echo -e "${R}udp-custom files removed but its process is still running - check: pgrep -af udp-custom${N}"; fi
+    press_enter
 }
 
 # --- SSL Tunnel (stunnel, port 444 -> SSH) ---
@@ -1519,11 +1552,14 @@ EOF
 }
 
 wsproxy_uninstall() {
-    systemctl disable --now falconproxy.service >/dev/null 2>&1
+    local stopped=1
+    stop_service_hard falconproxy.service "falconproxy" || stopped=0
     rm -f /etc/systemd/system/falconproxy.service /usr/local/bin/falconproxy
     systemctl daemon-reload 2>/dev/null
     rm -rf /etc/falconproxy
-    echo -e "${G}Websockets Proxy removed.${N}"; log "WSPROXY uninstall"; press_enter
+    log "WSPROXY uninstall"
+    if [ "$stopped" = "1" ]; then echo -e "${G}Websockets Proxy removed.${N}"; else echo -e "${R}Websockets Proxy files removed but its process is still running - check: pgrep -af falconproxy${N}"; fi
+    press_enter
 }
 
 # --- Nginx Proxy (80/443) ---
@@ -1686,11 +1722,14 @@ ZCFG
 }
 
 zivpn_uninstall() {
-    systemctl disable --now zivpn.service >/dev/null 2>&1
+    local stopped=1
+    stop_service_hard zivpn.service "zivpn" || stopped=0
     rm -f /etc/systemd/system/zivpn.service /usr/local/bin/zivpn
     systemctl daemon-reload 2>/dev/null
     rm -rf /etc/zivpn
-    echo -e "${G}ZiVPN removed.${N}"; log "ZIVPN uninstall"; press_enter
+    log "ZIVPN uninstall"
+    if [ "$stopped" = "1" ]; then echo -e "${G}ZiVPN removed.${N}"; else echo -e "${R}ZiVPN files removed but its process is still running - check: pgrep -af zivpn${N}"; fi
+    press_enter
 }
 
 # --- X-UI Panel ---
@@ -1726,11 +1765,14 @@ xui_install() {
 
 xui_uninstall() {
     confirm_yn "Remove X-UI Panel completely? [y/N]: " || { echo "Cancelled."; press_enter; return; }
-    systemctl disable --now x-ui >/dev/null 2>&1
+    local stopped=1
+    stop_service_hard x-ui "/usr/local/x-ui/x-ui" || stopped=0
     rm -f /etc/systemd/system/x-ui.service
     systemctl daemon-reload 2>/dev/null
     rm -rf /usr/local/x-ui /etc/x-ui
-    echo -e "${G}X-UI Panel removed.${N}"; log "XUI uninstall"; press_enter
+    log "XUI uninstall"
+    if [ "$stopped" = "1" ]; then echo -e "${G}X-UI Panel removed.${N}"; else echo -e "${R}X-UI files removed but its process is still running - check: pgrep -af x-ui${N}"; fi
+    press_enter
 }
 
 protocol_manager() {
@@ -2123,7 +2165,14 @@ uninstall() {
         echo -e "${Y}re-registered from the menu: Create User -> type the name -> Re-register).${N}"
         managed_users | while read -r u; do bw_rule_del "$u" 2>/dev/null; bw_state_clean "$u" 2>/dev/null; done
     fi
-    systemctl disable --now dnstt.service kok-dtproxy.service badvpn-udpgw.service udp-custom.service falconproxy.service zivpn.service kok-dnstt.service kok-dnstt-fw.service >/dev/null 2>&1
+    stop_service_hard dnstt.service "dnstt/server.key" >/dev/null 2>&1 || true
+    stop_service_hard kok-dtproxy.service "dtproxy/server.key" >/dev/null 2>&1 || true
+    stop_service_hard badvpn-udpgw.service "badvpn-udpgw" >/dev/null 2>&1 || true
+    stop_service_hard udp-custom.service "udp-custom" >/dev/null 2>&1 || true
+    stop_service_hard falconproxy.service "falconproxy" >/dev/null 2>&1 || true
+    stop_service_hard zivpn.service "zivpn" >/dev/null 2>&1 || true
+    stop_service_hard kok-dnstt.service "dnstt/server.key" >/dev/null 2>&1 || true
+    systemctl disable --now kok-dnstt-fw.service >/dev/null 2>&1 || true
     rm -f /etc/systemd/system/dnstt.service /etc/systemd/system/kok-dtproxy.service /etc/systemd/system/badvpn-udpgw.service /etc/systemd/system/udp-custom.service /etc/systemd/system/falconproxy.service /etc/systemd/system/zivpn.service /etc/systemd/system/kok-dnstt.service /etc/systemd/system/kok-dnstt-fw.service
     systemctl daemon-reload 2>/dev/null
     dnstt_restore_resolved 2>/dev/null
