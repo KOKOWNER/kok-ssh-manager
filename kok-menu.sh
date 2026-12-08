@@ -1570,9 +1570,54 @@ EOF
 }
 
 # --- ZiVPN (UDP 5667) ---
+zivpn_write_unit() { # (re)write the zivpn systemd unit + reload
+    cat > /etc/systemd/system/zivpn.service <<'ZUNIT'
+[Unit]
+Description=zivpn VPN Server
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/etc/zivpn
+ExecStart=/usr/local/bin/zivpn server -c /etc/zivpn/config.json
+Restart=always
+RestartSec=3
+Environment=ZIVPN_LOG_LEVEL=info
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
+ZUNIT
+    systemctl daemon-reload 2>/dev/null
+}
+
 zivpn_install() {
     echo -e "${Y}--- Installing ZiVPN (UDP 5667) ---${N}"
-    if [ -x /usr/local/bin/zivpn ]; then echo -e "${G}ZiVPN is already installed.${N}"; press_enter; return; fi
+    if [ -x /usr/local/bin/zivpn ]; then
+        # Repair: an earlier install may have left the binary running with no
+        # systemd unit file (systemctl shows "not-found") and no enable link,
+        # so it cannot be managed and will not survive a reboot.
+        if [ ! -f /etc/systemd/system/zivpn.service ] || ! systemctl is-enabled --quiet zivpn.service 2>/dev/null; then
+            echo -e "${Y}ZiVPN binary exists but its systemd unit is missing - repairing...${N}"
+            zivpn_write_unit
+            systemctl enable --now zivpn.service >/dev/null 2>&1
+            sleep 1
+        fi
+        local curpw
+        curpw="$(grep -o '"config": \[[^]]*\]' /etc/zivpn/config.json 2>/dev/null || echo '?')"
+        echo -e "${G}ZiVPN is already installed.${N}"
+        echo -e " Listening: UDP 5667 | Server: $(pub_ip) | Passwords: $curpw | obfs: zivpn"
+        echo -e " Status: $(systemctl is-active zivpn.service 2>/dev/null || echo unknown)"
+        if systemctl is-active --quiet zivpn.service; then
+            echo -e "${G}ZiVPN is running. Client must use the same password(s), server IPv4, port 5667, obfs zivpn.${N}"
+        else
+            echo -e "${R}ZiVPN is NOT running - check: systemctl status zivpn${N}"
+        fi
+        press_enter; return
+    fi
     local asset expect=""
     case "$(uname -m)" in
         x86_64) asset="udp-zivpn-linux-amd64"; expect="$ZIVPN_SHA256_AMD64" ;;
@@ -1606,27 +1651,7 @@ zivpn_install() {
 ZCFG
     sysctl -w net.core.rmem_max=16777216 >/dev/null 2>&1
     sysctl -w net.core.wmem_max=16777216 >/dev/null 2>&1
-    cat > /etc/systemd/system/zivpn.service <<'ZUNIT'
-[Unit]
-Description=zivpn VPN Server
-After=network.target
-
-[Service]
-Type=simple
-User=root
-WorkingDirectory=/etc/zivpn
-ExecStart=/usr/local/bin/zivpn server -c /etc/zivpn/config.json
-Restart=always
-RestartSec=3
-Environment=ZIVPN_LOG_LEVEL=info
-CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW
-AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW
-NoNewPrivileges=true
-
-[Install]
-WantedBy=multi-user.target
-ZUNIT
-    systemctl daemon-reload 2>/dev/null
+    zivpn_write_unit
     systemctl enable --now zivpn.service >/dev/null 2>&1
     sleep 1
     if systemctl is-active --quiet zivpn.service; then
