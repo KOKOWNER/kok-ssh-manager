@@ -2096,8 +2096,13 @@ cleanup_expired() {
 
 backup_accounts() {
     local f="/root/kok-manager-backup-$(date '+%Y%m%d-%H%M').tar.gz"
-    tar -czf "$f" -C / etc/kok-manager/users.db etc/kok-manager/keys.txt 2>/dev/null \
-        && echo -e "${G}Backup saved: $f${N}" || echo -e "${R}Backup failed.${N}"
+    # Include the DNSTT / DT Proxy key dirs when they exist, so a lost key
+    # (e.g. after an uninstall) can be restored with the same public key.
+    local items="etc/kok-manager/users.db etc/kok-manager/keys.txt"
+    [ -d "$DNSTT_DIR" ] && items="$items etc/kok-manager/dnstt"
+    [ -d "$DTP_DIR" ] && items="$items etc/kok-manager/dtproxy"
+    tar -czf "$f" -C / $items 2>/dev/null \
+        && { chmod 600 "$f"; echo -e "${G}Backup saved: $f${N}"; } || echo -e "${R}Backup failed.${N}"
     log "BACKUP file=$f"
     press_enter
 }
@@ -2109,6 +2114,27 @@ restore_accounts() {
     tar -xzf "$f" -C "$tmp" 2>/dev/null || { echo -e "${R}Cannot read backup.${N}"; rm -rf "$tmp"; press_enter; return; }
     local rdb="$tmp/etc/kok-manager/users.db"
     [ -f "$rdb" ] || { echo -e "${R}No users.db in backup.${N}"; rm -rf "$tmp"; press_enter; return; }
+    # Restore DNSTT / DT Proxy keys when the backup has them, so the public
+    # key goes back to the backup's. Services restart so the key takes effect.
+    local keys_restored=""
+    if [ -f "$tmp/etc/kok-manager/dnstt/server.key" ] || [ -f "$tmp/etc/kok-manager/dtproxy/server.key" ]; then
+        if confirm_yn "This backup also has DNSTT keys. Restore them too (public key goes back to the backup's)? [y/N]: "; then
+            if [ -f "$tmp/etc/kok-manager/dnstt/server.key" ]; then
+                mkdir -p "$DNSTT_DIR"; chmod 700 "$DNSTT_DIR"
+                cp -a "$tmp/etc/kok-manager/dnstt/." "$DNSTT_DIR/"
+                chmod 700 "$DNSTT_DIR"; chmod 600 "$DNSTT_DIR/server.key" 2>/dev/null; chmod 644 "$DNSTT_DIR/server.pub" 2>/dev/null
+                keys_restored="DNSTT"
+                systemctl restart dnstt.service 2>/dev/null || true
+            fi
+            if [ -f "$tmp/etc/kok-manager/dtproxy/server.key" ]; then
+                mkdir -p "$DTP_DIR"; chmod 700 "$DTP_DIR"
+                cp -a "$tmp/etc/kok-manager/dtproxy/." "$DTP_DIR/"
+                chmod 700 "$DTP_DIR"; chmod 600 "$DTP_DIR/server.key" 2>/dev/null; chmod 644 "$DTP_DIR/server.pub" 2>/dev/null
+                keys_restored="$keys_restored DT Proxy"
+                systemctl restart kok-dtproxy.service 2>/dev/null || true
+            fi
+        fi
+    fi
     local restored=0 skipped=0 rereg=0
     # The backup is read on fd 3 so the re-register prompts below can still
     # read the operator's answers from the terminal (stdin).
@@ -2146,8 +2172,9 @@ restore_accounts() {
     lock_release 9
     chmod 600 "$DB"
     rm -rf "$tmp"
-    log "RESTORE file=$f restored=$restored reregistered=$rereg skipped=$skipped"
+    log "RESTORE file=$f restored=$restored reregistered=$rereg skipped=$skipped keys=$keys_restored"
     echo -e "${G}Restore done: $restored account(s) restored, $rereg re-registered, $skipped skipped.${N}"
+    [ -n "$keys_restored" ] && echo -e "${G}Keys restored:$keys_restored (services restarted).${N}"
     press_enter
 }
 
