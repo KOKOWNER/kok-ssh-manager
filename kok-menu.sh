@@ -337,54 +337,84 @@ online_users() {
 press_enter() { echo; read -rp "Press ENTER to return to menu..." _; }
 
 # ---------- 7. Banner / header / account display ----------
-glyph() {
-    case "$1" in
-        K) echo "#  #|# # |##  |# # |#  #" ;;
-        O) echo " ## |#  #|#  #|#  #| ## " ;;
-        M) echo "#   #|## ##|# # #|#   #|#   #" ;;
-        A) echo " ## |#  #|####|#  #|#  #" ;;
-        N) echo "#  #|## #|# ##|#  #|#  #" ;;
-        G) echo " ###|#   |# ##|#  #| ###" ;;
-        E) echo "####|#   |### |#   |####" ;;
-        R) echo "### |#  #|### |# # |#  #" ;;
-        *) echo "    |    |    |    |    " ;;
-    esac
+# MOTD-style header (figlet "small" font, like the Contabo login banner):
+# KOK blends gold -> orange -> pink, MANAGER blends cyan -> blue -> violet.
+# One 256-colour code per column; rows are centred in min(terminal width, 60).
+KOK_ROWS=(
+    ' _  _____  _  __'
+    '| |/ / _ \| |/ /'
+    "| ' < (_) | ' <"
+    '|_|\_\___/|_|\_\'
+)
+KOK_COLS=(221 221 215 215 215 208 208 208 202 209 209 210 211 211 176 177)
+MANAGER_ROWS=(
+    ' __  __   _   _  _   _   ___ ___ ___'
+    '|  \/  | /_\ | \| | /_\ / __| __| _ \'
+    '| |\/| |/ _ \| .` |/ _ \ (_ | _||   /'
+    '|_|  |_/_/ \_\_|\_/_/ \_\___|___|_|_\'
+)
+MANAGER_COLS=(45 45 45 45 39 39 39 39 39 39 75 75 75 69 69 69 69 69 69 69 69 69 69 69 63 63 63 63 99 99 99 99 99 99 135 135 135)
+
+# Print one figlet row with a per-column 256-colour gradient, centred.
+# $1 = row text (padded to the word width), $2 = leading spaces,
+# $3.. = one 256-colour code per column.
+grad_row() {
+    local row="$1" pad="$2"; shift 2
+    local -a cols=("$@")
+    local out="" i ch
+    for (( i=0; i<${#row}; i++ )); do
+        ch="${row:i:1}"
+        out+=$'\033[38;5;'"${cols[$i]:-7}"'m'"$ch"
+    done
+    printf '%*s%s\033[0m\n' "$pad" '' "$out"
 }
 
-banner_text() {
-    local word="$1" color="${2:-$M}" rows=("" "" "" "" "") i ch g r
-    for (( i=0; i<${#word}; i++ )); do
-        ch="${word:i:1}"
-        g="$(glyph "$ch")"
-        for r in 0 1 2 3 4; do
-            rows[$r]+="$(echo "$g" | cut -d'|' -f$((r+1))) "
-        done
-    done
-    for r in 0 1 2 3 4; do rows[$r]="${rows[$r]//\#/█}"; echo -e "${color}        ${rows[$r]}${N}"; done
+# Print a line centred in the header width. $1 = text (may hold colour
+# codes), $2 = its visible length, $3 = header width.
+center_line() {
+    local pad=$(( ($3 - $2) / 2 )); [ "$pad" -lt 0 ] && pad=0
+    printf '%*s%b\n' "$pad" '' "$1"
 }
 
 header() {
     clear
-    local osname up mem users sessions load
+    local osname up mem users sessions load tw bar r pad
     osname="$(grep PRETTY_NAME /etc/os-release 2>/dev/null | cut -d'"' -f2)"
     up="$(uptime -p 2>/dev/null | sed 's/^up //')"
     mem="$(free -m 2>/dev/null | awk '/Mem:/{printf "%.2f%% Used", $3/$2*100}')"
     users="$(managed_users | wc -l)"
     sessions="$(who 2>/dev/null | wc -l)"
     load="$(awk '{print $1}' /proc/loadavg 2>/dev/null)"
-    echo -e "${C}╔════════════════════════════════════════════════════════════════════╗${N}"
-    banner_text "KOK" "$M"
-    banner_text "MANAGER" "$C"
-    echo -e "${C}╠════════════════════════════════════════════════════════════════════╣${N}"
-    echo -e "${C}║${N}   ${W}✦ PREMIUM SSH & VPN SERVICES ✦${N}"
-    echo -e "${C}║${N}   ${Y}Developed by: KOK${N} <🇲🇲/>"
-    echo -e "${C}║${N}   ${Y}System License Expiry : ${G}Lifetime (Verified)${N}"
-    echo -e "${C}╚════════════════════════════════════════════════════════════════════╝${N}"
-    echo -e "${B}═══════════════════════[ 🖥  SYSTEM INFO ]═══════════════════════${N}"
-    printf " ${B}▌${N} ${W}%-10s${N} ${G}%-28s${N} ${W}|${N} ${W}%-17s${N} ${G}%s${N}\n" "OS" "$osname" "Uptime:" "$up"
-    printf " ${B}▌${N} ${W}%-10s${N} ${G}%-28s${N} ${W}|${N} ${W}%-17s${N} ${G}%s${N}\n" "Memory" "$mem" "Online Sessions:" "$sessions"
-    printf " ${B}▌${N} ${W}%-10s${N} ${G}%-28s${N} ${W}|${N} ${W}%-17s${N} ${G}%s${N}\n" "Users" "$users Managed Accounts" "Sys Load (1m):" "$load"
-    echo -e "${B}══════════════════════════════════════════════════════════════════════${N}"
+    # Header width: terminal width, capped at 60 so it stays tidy on wide
+    # screens and fits on narrow phone terminals.
+    tw=$(tput cols 2>/dev/null || echo 60)
+    [ "$tw" -gt 60 ] && tw=60
+    [ "$tw" -lt 40 ] && tw=40
+    for r in "${KOK_ROWS[@]}"; do
+        printf -v r '%-16s' "$r"
+        pad=$(( (tw - 16) / 2 )); [ "$pad" -lt 0 ] && pad=0
+        grad_row "$r" "$pad" "${KOK_COLS[@]}"
+    done
+    for r in "${MANAGER_ROWS[@]}"; do
+        printf -v r '%-37s' "$r"
+        pad=$(( (tw - 37) / 2 )); [ "$pad" -lt 0 ] && pad=0
+        grad_row "$r" "$pad" "${MANAGER_COLS[@]}"
+    done
+    echo
+    center_line "${Y}✦ PREMIUM SSH & VPN SERVICES ✦${N}" 34 "$tw"
+    center_line "${W}Developed by: KOK 🇲🇲${N}" 21 "$tw"
+    center_line "${Y}System License Expiry : ${G}Lifetime (Verified)${N}" 45 "$tw"
+    printf -v bar '%*s' "$tw" ''; bar="${bar// /─}"
+    echo -e "${B}${bar}${N}"
+    echo -e " ${B}▌${N} ${W}🖥  SYSTEM INFO${N}"
+    echo -e "${B}${bar}${N}"
+    printf " ${B}▌${N} ${W}%-10s${N} ${G}%s${N}\n" "OS" "$osname"
+    printf " ${B}▌${N} ${W}%-10s${N} ${G}%s${N}\n" "Uptime" "$up"
+    printf " ${B}▌${N} ${W}%-10s${N} ${G}%s${N}\n" "Memory" "$mem"
+    printf " ${B}▌${N} ${W}%-10s${N} ${G}%s${N}\n" "Sessions" "$sessions online"
+    printf " ${B}▌${N} ${W}%-10s${N} ${G}%s${N}\n" "Users" "$users managed accounts"
+    printf " ${B}▌${N} ${W}%-10s${N} ${G}%s${N}\n" "Load (1m)" "$load"
+    echo -e "${B}${bar}${N}"
 }
 
 section() { echo -e "${M}═══════ ✦ ${W}$1${M} ✦ ═══════${N}"; }
