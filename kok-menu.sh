@@ -44,7 +44,7 @@ BW_LOCK="$CONF_DIR/bw.state.lock"
 
 # Our own release mirror (dnstt-server + falconproxy binaries) and the
 # repo the menu downloads wsproxy.go from when it has to build it.
-DNSTT_REL="https://github.com/KOKOWNER/kok-manager/releases/download/tools-v1"
+DNSTT_REL="https://github.com/KOKOWNER/kok-ssh-manager/releases/download/tools-v1"
 KOK_RAW="https://raw.githubusercontent.com/KOKOWNER/kok-ssh-manager/main"
 
 # ---------- colours ----------
