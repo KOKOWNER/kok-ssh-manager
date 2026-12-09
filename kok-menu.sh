@@ -51,6 +51,11 @@ KOK_RAW="https://raw.githubusercontent.com/KOKOWNER/kok-ssh-manager/main"
 R='\033[1;31m'; G='\033[1;32m'; Y='\033[1;33m'; B='\033[1;34m'
 M='\033[1;35m'; C='\033[1;36m'; W='\033[1;37m'; N='\033[0m'
 
+# Menu theme (picked by the user 2026-12-09): red + dark blue.
+TH_USER='\033[38;5;196m'   # USER MANAGEMENT labels/bars (bright red)
+TH_VPN="$B"                 # VPN & PROTOCOLS labels/bars (dark blue)
+TH_SYS='\033[38;5;39m'     # SYSTEM SETTINGS labels/bars (sky blue)
+
 mkdir -p "$CONF_DIR"
 touch "$DB" 2>/dev/null
 chmod 600 "$DB" 2>/dev/null
@@ -403,17 +408,17 @@ header() {
     echo
     center_line "${Y}✦ PREMIUM SSH & VPN SERVICES ✦${N}" 34 "$tw"
     center_line "${W}Developed by: KOK 🇲🇲${N}" 21 "$tw"
-    center_line "${Y}System License Expiry : ${G}Lifetime (Verified)${N}" 45 "$tw"
+    center_line "${Y}System License Expiry : ${TH_SYS}Lifetime (Verified)${N}" 45 "$tw"
     printf -v bar '%*s' "$tw" ''; bar="${bar// /─}"
     echo -e "${B}${bar}${N}"
     echo -e " ${B}▌${N} ${W}🖥  SYSTEM INFO${N}"
     echo -e "${B}${bar}${N}"
-    printf " ${B}▌${N} ${W}%-10s${N} ${G}%s${N}\n" "OS" "$osname"
-    printf " ${B}▌${N} ${W}%-10s${N} ${G}%s${N}\n" "Uptime" "$up"
-    printf " ${B}▌${N} ${W}%-10s${N} ${G}%s${N}\n" "Memory" "$mem"
-    printf " ${B}▌${N} ${W}%-10s${N} ${G}%s${N}\n" "Sessions" "$sessions online"
-    printf " ${B}▌${N} ${W}%-10s${N} ${G}%s${N}\n" "Users" "$users managed accounts"
-    printf " ${B}▌${N} ${W}%-10s${N} ${G}%s${N}\n" "Load (1m)" "$load"
+    printf " ${B}▌${N} ${W}%-10s${N} ${TH_SYS}%s${N}\n" "OS" "$osname"
+    printf " ${B}▌${N} ${W}%-10s${N} ${TH_SYS}%s${N}\n" "Uptime" "$up"
+    printf " ${B}▌${N} ${W}%-10s${N} ${TH_SYS}%s${N}\n" "Memory" "$mem"
+    printf " ${B}▌${N} ${W}%-10s${N} ${TH_SYS}%s${N}\n" "Sessions" "$sessions online"
+    printf " ${B}▌${N} ${W}%-10s${N} ${TH_SYS}%s${N}\n" "Users" "$users managed accounts"
+    printf " ${B}▌${N} ${W}%-10s${N} ${TH_SYS}%s${N}\n" "Load (1m)" "$load"
     echo -e "${B}${bar}${N}"
 }
 
@@ -2285,25 +2290,25 @@ uninstall() {
 print_main_menu() {
     local l1 l2 l3 ld1 ld2
     if [ "${MENU_STYLE:-colour}" = "colour" ]; then
-        l1="$C"; l2="$M"; l3="$G"; ld1="$R"; ld2="$G"
+        l1="$TH_USER"; l2="$TH_VPN"; l3="$TH_SYS"; ld1="$R"; ld2="$G"
     else
         l1="$W"; l2="$W"; l3="$W"; ld1="$W"; ld2="$W"
     fi
     header
-    section "👤  USER MANAGEMENT" "$C" 19
-    menu_row "$C" "$l1" "1" "Create New User" "5" "Unlock User Account"
-    menu_row "$C" "$l1" "2" "Delete User" "6" "Edit User Details"
-    menu_row "$C" "$l1" "3" "Renew User Account" "7" "List Managed Users"
-    menu_row "$C" "$l1" "4" "Lock User Account" "8" "Generate Client Config"
+    section "👤  USER MANAGEMENT" "$TH_USER" 19
+    menu_row "$TH_USER" "$l1" "1" "Create New User" "5" "Unlock User Account"
+    menu_row "$TH_USER" "$l1" "2" "Delete User" "6" "Edit User Details"
+    menu_row "$TH_USER" "$l1" "3" "Renew User Account" "7" "List Managed Users"
+    menu_row "$TH_USER" "$l1" "4" "Lock User Account" "8" "Generate Client Config"
     echo
-    section "🌐  VPN & PROTOCOLS" "$M" 19
-    menu_row "$M" "$l2" "9" "Protocol Manager" "11" "Traffic Monitor (Lite)"
-    menu_row "$M" "$l2" "10" "DT Proxy Manager" "12" "Block Torrent (Anti-P2P)"
+    section "🌐  VPN & PROTOCOLS" "$TH_VPN" 19
+    menu_row "$TH_VPN" "$l2" "9" "Protocol Manager" "11" "Traffic Monitor (Lite)"
+    menu_row "$TH_VPN" "$l2" "10" "DT Proxy Manager" "12" "Block Torrent (Anti-P2P)"
     echo
-    section "⚙️   SYSTEM SETTINGS" "$G" 20
-    menu_row "$G" "$l3" "13" "CloudFlare Free Domain" "16" "Backup User Data"
-    menu_row "$G" "$l3" "14" "SSH Banner Config" "17" "Restore User Data"
-    menu_row "$G" "$l3" "15" "Auto-Reboot Task" "18" "Cleanup Expired Users"
+    section "⚙️   SYSTEM SETTINGS" "$TH_SYS" 20
+    menu_row "$TH_SYS" "$l3" "13" "CloudFlare Free Domain" "16" "Backup User Data"
+    menu_row "$TH_SYS" "$l3" "14" "SSH Banner Config" "17" "Restore User Data"
+    menu_row "$TH_SYS" "$l3" "15" "Auto-Reboot Task" "18" "Cleanup Expired Users"
     echo
     section "🔥  DANGER ZONE" "$R" 15
     printf " %b▌%b %b[%2s]%b %b%-28s%b  %b[%2s]%b %b%s%b\n" \
