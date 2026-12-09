@@ -143,20 +143,22 @@ esac
 EOF
 cat > "$STUBBIN/ss" <<'EOF'
 #!/bin/bash
-# stub ss: if $STUB_SS53 exists, pretend UDP :53 is held by another process
-if [ -f "$STUB_SS53" ]; then echo "udp UNCONN 0 0 127.0.0.1:53 0.0.0.0:*"; fi
+# stub ss: REALISTIC layout - real ss output has NO Netid column
+# (State Recv-Q Send-Q Local Peer), so data lines start with the state.
+# if $STUB_SS53 exists, pretend UDP :53 is held by another process
+if [ -f "$STUB_SS53" ]; then echo "UNCONN 0 0 127.0.0.1:53 0.0.0.0:*"; fi
 # if falconproxy is (stub-)active, pretend it holds TCP :80
-if grep -qx "falconproxy.service" "$STUB_ACTIVE" 2>/dev/null; then echo "tcp LISTEN 0 4096 *:80 *:* users:((\"falconproxy\",pid=123,fd=3))"; fi
+if grep -qx "falconproxy.service" "$STUB_ACTIVE" 2>/dev/null; then echo "LISTEN 0 4096 *:80 *:* users:((\"falconproxy\",pid=123,fd=3))"; fi
 # if dnstt is (stub-)active, pretend it listens on UDP :53 (unless suppressed:
 # STUB_SS53OFF simulates a crash loop - active but nothing listening)
-if grep -qx "dnstt.service" "$STUB_ACTIVE" 2>/dev/null && [ ! -f "$STUB_SS53OFF" ]; then echo "udp UNCONN 0 0 *:53 *:* users:((\"dnstt-server\",pid=456,fd=3))"; fi
+if grep -qx "dnstt.service" "$STUB_ACTIVE" 2>/dev/null && [ ! -f "$STUB_SS53OFF" ]; then echo "UNCONN 0 0 *:53 *:* users:((\"dnstt-server\",pid=456,fd=3))"; fi
 # SSH (22) / V2Ray (8787) listeners, controlled by flag files
-if [ -f "$STUB_SS22" ]; then echo "tcp LISTEN 0 4096 *:22 *:* users:((\"sshd\",pid=111,fd=3))"; fi
-if [ -f "$STUB_SS8787" ]; then echo "tcp LISTEN 0 4096 *:8787 *:* users:((\"xray\",pid=222,fd=3))"; fi
+if [ -f "$STUB_SS22" ]; then echo "LISTEN 0 4096 *:22 *:* users:((\"sshd\",pid=111,fd=3))"; fi
+if [ -f "$STUB_SS8787" ]; then echo "LISTEN 0 4096 *:8787 *:* users:((\"xray\",pid=222,fd=3))"; fi
 # x-ui panel listener, when the x-ui process is (stub-)active (unless suppressed)
-if grep -qx "x-ui" "$STUB_ACTIVE" 2>/dev/null && [ ! -f "$STUB_SSXUIOFF" ]; then echo "tcp LISTEN 0 4096 *:2053 *:* users:((\"x-ui\",pid=999,fd=3))"; fi
+if grep -qx "x-ui" "$STUB_ACTIVE" 2>/dev/null && [ ! -f "$STUB_SSXUIOFF" ]; then echo "LISTEN 0 4096 *:2053 *:* users:((\"x-ui\",pid=999,fd=3))"; fi
 # DT Proxy listener on its configured port, when active
-if grep -qx "kok-dtproxy.service" "$STUB_ACTIVE" 2>/dev/null && [ -n "${STUB_DTPORT:-}" ]; then echo "udp UNCONN 0 0 *:$STUB_DTPORT *:* users:((\"dnstt-server\",pid=789,fd=3))"; fi
+if grep -qx "kok-dtproxy.service" "$STUB_ACTIVE" 2>/dev/null && [ -n "${STUB_DTPORT:-}" ]; then echo "UNCONN 0 0 *:$STUB_DTPORT *:* users:((\"dnstt-server\",pid=789,fd=3))"; fi
 # arbitrary extra ss lines from a test (one per line)
 if [ -s "$STUB_SSUDP" ]; then cat "$STUB_SSUDP"; fi
 exit 0
@@ -1014,7 +1016,7 @@ rm -rf "$DTP_DIR"; mkdir -p "$DNSTT_DIR"
 printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' > "$DNSTT_DIR/server.key"
 rm -f /etc/systemd/system/kok-dtproxy.service
 sed -i '/^kok-dtproxy.service$/d' "$STUB_ACTIVE" "$STUB_ENABLED" 2>/dev/null || true
-printf 'udp UNCONN 0 0 *:5500 *:* users:(("other",pid=1,fd=3))\n' > "$STUB_SSUDP"
+printf 'UNCONN 0 0 *:5500 *:* users:(("other",pid=1,fd=3))\n' > "$STUB_SSUDP"
 printf 'dt.example.com\n5500\n' | dtproxy_setup > "$TDIR/t44a.out" 2> "$TDIR/t44a.err"
 if grep -q 'UDP port 5500 is already in use' "$TDIR/t44a.out" \
    && ! grep -qx 'kok-dtproxy.service' "$STUB_ACTIVE" \
@@ -1091,6 +1093,27 @@ fi
 rm -f /etc/systemd/system/dnstt.service "$STUB_SS8787" "$DNSTT_DIR/.resolved_stopped"
 sed -i '/^dnstt.service$/d' "$STUB_ENABLED" "$STUB_ACTIVE" 2>/dev/null || true
 sed -i '/^systemd-resolved$/d' "$STUB_ACTIVE" "$STUB_ENABLED" 2>/dev/null || true
+
+# ---------- T46: real ss layout (no Netid column) - DNSTT SUCCESS, not false "did not start" ----------
+# Regression for the Dec 9 live failure: the server's dnstt.service was
+# active (running) and UDP :53 was listening, yet setup printed
+# "DNSTT service did not start" because the check read $5 (the peer
+# column) instead of the local address. With the stub emitting the real
+# layout, the old code fails this test and the fixed code passes it.
+rm -rf "$DNSTT_DIR"; mkdir -p "$DNSTT_DIR"
+touch "$STUB_SS22"
+rm -f /etc/systemd/system/dnstt.service
+sed -i '/^dnstt.service$/d' "$STUB_ENABLED" "$STUB_ACTIVE" 2>/dev/null || true
+printf '1\n\nexample.com\n\n\n' | dnstt_setup "" > "$TDIR/t46.out" 2> "$TDIR/t46.err"
+if grep -q 'SUCCESS: DNSTT has been installed and started' "$TDIR/t46.out" \
+   && ! grep -q 'did not start' "$TDIR/t46.out" \
+   && grep -qx 'dnstt.service' "$STUB_ACTIVE"; then
+  ok "T46 dnstt_setup: real ss layout (no Netid) - listening :53 seen, SUCCESS (no false 'did not start')"
+else
+  notok "T46 real ss layout (out: $(tail -3 "$TDIR/t46.out" | tr '\n' ';'))"
+fi
+rm -f /etc/systemd/system/dnstt.service "$STUB_SS22"
+sed -i '/^dnstt.service$/d' "$STUB_ENABLED" "$STUB_ACTIVE" 2>/dev/null || true
 
 echo "RESULT: $PASS passed, $FAIL failed"
 echo "============================================================"
