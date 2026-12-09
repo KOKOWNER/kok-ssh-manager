@@ -134,6 +134,11 @@ Source files read end to end: `kok-menu.sh` (2,080 lines), `install.sh`,
       then tagline / Developed by / License lines, then a single-column
       system info block (OS, uptime, memory %, sessions, managed users,
       load 1m) so nothing wraps on narrow phone terminals (T22).
+- [ ] Menu theme (picked by the user, changed 2026-12-09 23:29): hot pink
+      USER MANAGEMENT (`38;5;198`), royal blue VPN & PROTOCOLS (`38;5;27`),
+      violet SYSTEM SETTINGS (`38;5;141`); numbers gold, Danger red, Exit
+      green (T23). Earlier themes (red+blue, Colour cyan/magenta/green)
+      superseded — do not re-apply unless he asks.
 
 ## 6. DNSTT (SlowDNS) — menu option 7, `dnstt_menu`
 
