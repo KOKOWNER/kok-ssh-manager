@@ -1527,10 +1527,10 @@ wsproxy_install() {
     echo "Select a version to install:"
     echo -e "  ${C}[ 1]${N} v1.2-RustFast"
     echo -e "  ${C}[ 2]${N} v1-vodafoneIE"
-    echo -e "  ${C}[ 3]${N} v0-WebSockets"
+    echo -e "  ${C}[ 3]${N} v0-WebSockets  (default)"
     echo -e "  ${C}[ 0]${N} ↩️ Cancel"
     local ver vername profile ports p
-    read -rp "👉 Enter version number [1]: " ver; ver="${ver:-1}"
+    read -rp "👉 Enter version number [3]: " ver; ver="${ver:-3}"
     case "$ver" in
         1) profile="rustfast"; vername="v1.2-RustFast" ;;
         2) profile="vodafone"; vername="v1-vodafoneIE" ;;
@@ -1538,7 +1538,7 @@ wsproxy_install() {
         0) echo "Cancelled."; press_enter; return ;;
         *) echo -e "${R}Invalid version.${N}"; press_enter; return ;;
     esac
-    read -rp "👉 Enter port(s) for Websockets Proxy (e.g., 8080 or 8080 8888) [8080]: " ports; ports="${ports:-8080}"
+    read -rp "👉 Enter port(s) for Websockets Proxy (e.g., 80 or 8080 8888) [80]: " ports; ports="${ports:-80}"
     for p in $ports; do
         if ! [[ "$p" =~ ^[0-9]+$ ]] || [ "$p" -lt 1 ] || [ "$p" -gt 65535 ]; then
             echo -e "${R}Invalid port: $p${N}"; press_enter; return
