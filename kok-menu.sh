@@ -985,9 +985,14 @@ dnstt_setup() { # $1 = preset tunnel domain (optional, from CloudFlare flow)
     fi
     echo
     echo -e "${C}🔍 Checking if port 53 (UDP) is available...${N}"
+    # ss layout note: real ss output has NO Netid column (State Recv-Q
+    # Send-Q Local Peer), so $4 is the local address and $5 the peer.
+    # Printing both fields also works if a Netid column IS present
+    # ($5 is local there); the peer never ends in the checked port
+    # for a listening socket.
     # The check ignores dnstt-server itself: re-running setup while DNSTT is
     # already up must not claim the port is taken by "another process".
-    if ss -ulnp 2>/dev/null | grep -v 'dnstt-server' | awk '{print $5}' | grep -qE ':53$'; then
+    if ss -ulnp 2>/dev/null | grep -v 'dnstt-server' | awk '{print $4; print $5}' | grep -qE ':53$'; then
         echo -e "${R}❌ Port 53 (UDP) is still in use by another process. Setup stopped.${N}"
         echo -e "${Y}Holding processes:${N}"
         ss -ulnp 2>/dev/null | grep ':53' | grep -v 'dnstt-server' || true
@@ -1147,7 +1152,7 @@ dnstt_setup() { # $1 = preset tunnel domain (optional, from CloudFlare flow)
     echo
     # Success needs the service active AND UDP :53 actually listening:
     # Restart=always can show (Active) while the process crash-loops.
-    if systemctl is-active --quiet dnstt.service 2>/dev/null && ss -uln 2>/dev/null | awk '{print $5}' | grep -qE ':53$'; then
+    if systemctl is-active --quiet dnstt.service 2>/dev/null && ss -uln 2>/dev/null | awk '{print $4; print $5}' | grep -qE ':53$'; then
         dnstt_ok=1
         echo -e "${G}✅ SUCCESS: DNSTT has been installed and started!${N}"
         dnstt_log "SUCCESS domain=$domain forward=$fwdlabel"
@@ -1325,7 +1330,7 @@ dtproxy_setup() {
     if systemctl is-active --quiet kok-dtproxy.service 2>/dev/null; then
         systemctl stop kok-dtproxy.service 2>/dev/null
     fi
-    if ss -uln 2>/dev/null | awk '{print $5}' | grep -qE ":$port\$"; then
+    if ss -uln 2>/dev/null | awk '{print $4; print $5}' | grep -qE ":$port\$"; then
         echo -e "${R}UDP port $port is already in use - choose another.${N}"; press_enter; return
     fi
     if [ -f "$DNSTT_DIR/server.key" ]; then
@@ -1352,7 +1357,7 @@ dtproxy_setup() {
     log "DTPROXY setup domain=$domain port=$port"
     # Print the details only if the endpoint is really up: a busy port (or a
     # start failure) must not look like a working setup.
-    if systemctl is-active --quiet kok-dtproxy.service 2>/dev/null && ss -uln 2>/dev/null | awk '{print $5}' | grep -qE ":$port\$"; then
+    if systemctl is-active --quiet kok-dtproxy.service 2>/dev/null && ss -uln 2>/dev/null | awk '{print $4; print $5}' | grep -qE ":$port\$"; then
         echo -e "${C}----------------------------------------${N}"
         echo -e "${W}        DT PROXY DETAILS${N}"
         echo -e "${C}----------------------------------------${N}"
