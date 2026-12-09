@@ -954,7 +954,12 @@ dnstt_setup() { # $1 = preset tunnel domain (optional, from CloudFlare flow)
     echo -e "${M}--- 📡 DNSTT (DNS Tunnel) Management ---${N}"
     mkdir -p "$DNSTT_DIR"; chmod 700 "$DNSTT_DIR"
     dnstt_log "setup start"
-    local preset="$1" fchoice upstream fwdlabel mode ns_domain domain mtu parent rand
+    local preset="${1:-}" fchoice upstream fwdlabel mode ns_domain domain mtu parent rand
+    local dnstt_ok=0 upstream_port=0 key_changed=0
+    # If setup aborts after stopping systemd-resolved, put resolved back -
+    # unless DNSTT itself is (still) running and needs :53. The trap runs on
+    # every return from this function; the success path sets dnstt_ok=1.
+    trap 'if [ "${dnstt_ok:-0}" = "0" ] && [ -f "$DNSTT_DIR/.resolved_stopped" ] && ! systemctl is-active --quiet dnstt.service 2>/dev/null; then dnstt_restore_resolved; dnstt_log "resolved restored after abort"; fi' RETURN
     # migrate the legacy v2 units (kok-dnstt + iptables redirect), if present
     if [ -f /etc/systemd/system/kok-dnstt.service ]; then
         systemctl disable --now kok-dnstt.service kok-dnstt-fw.service >/dev/null 2>&1
@@ -962,7 +967,11 @@ dnstt_setup() { # $1 = preset tunnel domain (optional, from CloudFlare flow)
         systemctl daemon-reload 2>/dev/null
         dnstt_fw_del
     fi
-    systemctl stop dnstt.service >/dev/null 2>&1
+    # NOTE: the running DNSTT service is deliberately NOT stopped here. The
+    # old code stopped it first, so every abort after that point (port held,
+    # bad domain, bad key, cancelled confirm) left DNSTT dead even though
+    # setup never completed. The port check below ignores dnstt-server
+    # itself, and the service is (re)started only at the end, once.
     echo -e "${C}⚙ Forcing release of Port 53 (stopping systemd-resolved)...${N}"
     if systemctl is-active --quiet systemd-resolved 2>/dev/null; then
         systemctl stop systemd-resolved 2>/dev/null
@@ -976,11 +985,13 @@ dnstt_setup() { # $1 = preset tunnel domain (optional, from CloudFlare flow)
     fi
     echo
     echo -e "${C}🔍 Checking if port 53 (UDP) is available...${N}"
-    if ss -lun 2>/dev/null | awk '{print $5}' | grep -qE ':53$'; then
+    # The check ignores dnstt-server itself: re-running setup while DNSTT is
+    # already up must not claim the port is taken by "another process".
+    if ss -ulnp 2>/dev/null | grep -v 'dnstt-server' | awk '{print $5}' | grep -qE ':53$'; then
         echo -e "${R}❌ Port 53 (UDP) is still in use by another process. Setup stopped.${N}"
         echo -e "${Y}Holding processes:${N}"
-        ss -ulnp 2>/dev/null | grep ':53' || true
-        dnstt_log "ABORT port 53 still held: $(ss -ulnp 2>/dev/null | grep ':53' | tr '\n' ';')"
+        ss -ulnp 2>/dev/null | grep ':53' | grep -v 'dnstt-server' || true
+        dnstt_log "ABORT port 53 still held: $(ss -ulnp 2>/dev/null | grep ':53' | grep -v 'dnstt-server' | tr '\n' ';')"
         press_enter; return
     fi
     echo -e "${G}✅ Port 53 (UDP) is free to use.${N}"
@@ -991,11 +1002,32 @@ dnstt_setup() { # $1 = preset tunnel domain (optional, from CloudFlare flow)
     echo -e "  ${C}[ 2]${N} ➡ Forward to local V2Ray backend (port 8787)"
     read -rp "👉 Enter your choice [2]: " fchoice; fchoice="${fchoice:-2}"
     if [ "$fchoice" = "1" ]; then
-        upstream="127.0.0.1:$(ssh_port)"; fwdlabel="SSH (port $(ssh_port))"
+        upstream="127.0.0.1:$(ssh_port)"; upstream_port="$(ssh_port)"; fwdlabel="SSH (port $(ssh_port))"
         echo -e "${C}ℹ DNSTT will forward to SSH on 127.0.0.1:$(ssh_port).${N}"
     else
-        upstream="127.0.0.1:8787"; fwdlabel="V2Ray (port 8787)"
+        upstream="127.0.0.1:8787"; upstream_port=8787; fwdlabel="V2Ray (port 8787)"
         echo -e "${C}ℹ DNSTT will forward to the V2Ray backend on 127.0.0.1:8787.${N}"
+    fi
+    # Pre-flight: DNSTT must forward to something that is actually listening.
+    # A SUCCESS that forwards into nothing looks connected in SlowDNS while
+    # SSH fails (the Dec 8 symptom). If the V2Ray backend is dead, offer the
+    # SSH forward instead; if SSH is dead too, stop here.
+    if ! port_busy "$upstream_port"; then
+        if [ "$fchoice" = "2" ]; then
+            echo -e "${R}Nothing is listening on port 8787 - no V2Ray backend is running.${N}"
+            echo -e "${Y}Install X-UI first (Protocol menu -> 12), or forward to SSH instead.${N}"
+            if confirm_yn "Forward to SSH (port $(ssh_port)) instead? [y/N]: "; then
+                upstream="127.0.0.1:$(ssh_port)"; upstream_port="$(ssh_port)"; fwdlabel="SSH (port $(ssh_port))"
+                if ! port_busy "$upstream_port"; then
+                    echo -e "${R}SSH is not listening on port $upstream_port either - setup stopped.${N}"; press_enter; return
+                fi
+                echo -e "${C}ℹ DNSTT will forward to SSH on 127.0.0.1:$(ssh_port).${N}"
+            else
+                echo "Setup stopped."; press_enter; return
+            fi
+        else
+            echo -e "${R}SSH is not listening on port $upstream_port - setup stopped.${N}"; press_enter; return
+        fi
     fi
     if [ -n "$preset" ]; then
         domain="$(printf '%s' "$preset" | tr -d ' ' | tr 'A-Z' 'a-z')"
@@ -1060,6 +1092,7 @@ dnstt_setup() { # $1 = preset tunnel domain (optional, from CloudFlare flow)
         confirm_yn "Use this key? [y/N]: " || { echo "Cancelled - key NOT changed."; press_enter; return; }
         printf '%s' "$custom_priv" > "$DNSTT_DIR/server.key"
         printf '%s' "$pub" > "$DNSTT_DIR/server.pub"
+        key_changed=1
         dnstt_log "keys custom"
     elif [ "$keychoice" = "3" ] && [ -s "$DNSTT_DIR/server.key" ] && [ -s "$DNSTT_DIR/server.pub" ]; then
         echo -e "${G}Keeping the current key (public key unchanged).${N}"
@@ -1080,8 +1113,21 @@ dnstt_setup() { # $1 = preset tunnel domain (optional, from CloudFlare flow)
             echo "pubkey written to $DNSTT_DIR/server.pub"
         fi
         dnstt_log "keys generated"
+        key_changed=1
     fi
     chmod 600 "$DNSTT_DIR/server.key"; chmod 644 "$DNSTT_DIR/server.pub"
+    # If DT Proxy exists, it reuses the DNSTT private key: a regenerated or
+    # custom key here must be copied over, or DT Proxy clients would keep
+    # using the old public key while DNSTT moved on.
+    if [ "$key_changed" = "1" ] && [ -s "$DTP_DIR/server.key" ]; then
+        cp "$DNSTT_DIR/server.key" "$DTP_DIR/server.key"; chmod 600 "$DTP_DIR/server.key"
+        cp "$DNSTT_DIR/server.pub" "$DTP_DIR/server.pub"; chmod 644 "$DTP_DIR/server.pub"
+        if systemctl is-active --quiet kok-dtproxy.service 2>/dev/null; then
+            systemctl restart kok-dtproxy.service 2>/dev/null
+        fi
+        dnstt_log "dtproxy key re-synced"
+        echo -e "${C}DT Proxy key re-synced to the new DNSTT key.${N}"
+    fi
     echo
     echo -e "${C}📝 Creating systemd service...${N}"
     dnstt_write_unit "$domain" "$upstream" "$mtu"
@@ -1090,12 +1136,19 @@ dnstt_setup() { # $1 = preset tunnel domain (optional, from CloudFlare flow)
     printf '%s' "$ns_domain" > "$DNSTT_DIR/ns.txt"
     printf '%s' "$fwdlabel" > "$DNSTT_DIR/forward.txt"
     printf '%s' "$mtu" > "$DNSTT_DIR/mtu.txt"
+    # Hard-stop first: an orphan dnstt-server (unit deleted, process alive)
+    # would keep :53 and make the fresh service fail to bind. The pattern
+    # matches only the DNSTT key path, never the DT Proxy key.
+    stop_service_hard dnstt.service "dnstt/server.key" >/dev/null 2>&1 || true
     systemctl enable dnstt.service 2>&1 | grep -i 'created symlink' || true
     systemctl restart dnstt.service 2>/dev/null
     sleep 1
     log "DNSTT setup domain=$domain forward=$fwdlabel mtu=${mtu:-default}"
     echo
-    if systemctl is-active --quiet dnstt.service 2>/dev/null; then
+    # Success needs the service active AND UDP :53 actually listening:
+    # Restart=always can show (Active) while the process crash-loops.
+    if systemctl is-active --quiet dnstt.service 2>/dev/null && ss -uln 2>/dev/null | awk '{print $5}' | grep -qE ':53$'; then
+        dnstt_ok=1
         echo -e "${G}✅ SUCCESS: DNSTT has been installed and started!${N}"
         dnstt_log "SUCCESS domain=$domain forward=$fwdlabel"
         echo
@@ -1265,6 +1318,16 @@ dtproxy_setup() {
     fi
     read -rp "UDP port [5500]: " port; port="${port:-5500}"
     [[ "$port" =~ ^[0-9]+$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || { echo -e "${R}Invalid port.${N}"; press_enter; return; }
+    # Re-setup: the running DT Proxy itself holds the port, so stop it first
+    # or the availability check below would refuse the re-install. The unit
+    # stays enabled, so the watchdog revives it within 5 minutes if setup
+    # then fails.
+    if systemctl is-active --quiet kok-dtproxy.service 2>/dev/null; then
+        systemctl stop kok-dtproxy.service 2>/dev/null
+    fi
+    if ss -uln 2>/dev/null | awk '{print $5}' | grep -qE ":$port\$"; then
+        echo -e "${R}UDP port $port is already in use - choose another.${N}"; press_enter; return
+    fi
     if [ -f "$DNSTT_DIR/server.key" ]; then
         priv="$(cat "$DNSTT_DIR/server.key")"
         echo -e "${G}Reusing your DNSTT private key (same public key for customers).${N}"
@@ -1281,17 +1344,26 @@ dtproxy_setup() {
     printf '%s' "$port" > "$DTP_DIR/port.txt"
     dnstt_ensure_binary || { echo -e "${R}Config saved, but dnstt-server is not installed yet.${N}"; press_enter; return; }
     dtproxy_write_unit "$domain" "$port"
+    # Enable so the endpoint survives a reboot (and so the watchdog, which
+    # only restarts enabled services, will revive it if it dies).
+    systemctl enable kok-dtproxy.service 2>/dev/null
     systemctl restart kok-dtproxy.service 2>/dev/null
     sleep 1
     log "DTPROXY setup domain=$domain port=$port"
-    echo -e "${C}----------------------------------------${N}"
-    echo -e "${W}        DT PROXY DETAILS${N}"
-    echo -e "${C}----------------------------------------${N}"
-    echo -e " Resolver   : ${G}$(pub_ip) : $port (UDP, direct)${N}"
-    echo -e " Domain     : ${G}$domain${N}"
-    echo -e " Public Key : ${G}$pub${N}"
-    echo -e " Status     : ${G}$(systemctl is-active kok-dtproxy.service 2>/dev/null || echo unknown)${N}"
-    echo -e "${C}----------------------------------------${N}"
+    # Print the details only if the endpoint is really up: a busy port (or a
+    # start failure) must not look like a working setup.
+    if systemctl is-active --quiet kok-dtproxy.service 2>/dev/null && ss -uln 2>/dev/null | awk '{print $5}' | grep -qE ":$port\$"; then
+        echo -e "${C}----------------------------------------${N}"
+        echo -e "${W}        DT PROXY DETAILS${N}"
+        echo -e "${C}----------------------------------------${N}"
+        echo -e " Resolver   : ${G}$(pub_ip) : $port (UDP, direct)${N}"
+        echo -e " Domain     : ${G}$domain${N}"
+        echo -e " Public Key : ${G}$pub${N}"
+        echo -e " Status     : ${G}$(systemctl is-active kok-dtproxy.service 2>/dev/null || echo unknown)${N}"
+        echo -e "${C}----------------------------------------${N}"
+    else
+        echo -e "${R}DT Proxy did not start - check: systemctl status kok-dtproxy${N}"
+    fi
     press_enter
 }
 
@@ -1349,9 +1421,45 @@ watchdog_ensure_only() { # best-effort Restart=always drop-ins (audit: always-ru
 }
 
 # --- badvpn (UDP gateway, port 7300) ---
+badvpn_write_unit() { # (re)write the badvpn systemd unit + reload
+    cat > /etc/systemd/system/badvpn-udpgw.service <<'EOF'
+[Unit]
+Description=BadVPN UDP Gateway
+After=network.target
+
+[Service]
+ExecStart=/usr/local/bin/badvpn-udpgw --listen-addr 127.0.0.1:7300 --max-clients 1000 --max-connections-for-client 100
+Restart=always
+RestartSec=3
+User=root
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload 2>/dev/null
+}
+
 badvpn_install() {
     echo -e "${Y}--- Installing badvpn (UDP 7300) ---${N}"
-    if [ -x /usr/local/bin/badvpn-udpgw ]; then echo -e "${G}badvpn-udpgw is already installed.${N}"; press_enter; return; fi
+    if [ -x /usr/local/bin/badvpn-udpgw ]; then
+        # Repair: the binary may exist with no systemd unit (or no enable
+        # link), e.g. after a manual install - then it cannot be managed and
+        # will not survive a reboot. Same repair pattern as ZiVPN.
+        if [ ! -f /etc/systemd/system/badvpn-udpgw.service ] || ! systemctl is-enabled --quiet badvpn-udpgw.service 2>/dev/null; then
+            echo -e "${Y}badvpn binary exists but its systemd unit is missing - repairing...${N}"
+            badvpn_write_unit
+            systemctl enable --now badvpn-udpgw.service >/dev/null 2>&1
+            sleep 1
+        fi
+        echo -e "${G}badvpn-udpgw is already installed.${N}"
+        echo -e " Status: $(systemctl is-active badvpn-udpgw.service 2>/dev/null || echo unknown)"
+        if systemctl is-active --quiet badvpn-udpgw.service; then
+            echo -e "${G}badvpn-udpgw is running on 127.0.0.1:7300 (UDP).${N}"
+        else
+            echo -e "${R}badvpn-udpgw is NOT running - check: systemctl status badvpn-udpgw${N}"
+        fi
+        press_enter; return
+    fi
     echo "Installing build tools and compiling badvpn $BADVPN_TAG (pinned, one-time, a few minutes)..."
     apt_install build-essential cmake git pkg-config libnspr4-dev libnss3-dev
     local tmp; tmp="$(mktemp -d)"
@@ -1383,21 +1491,7 @@ badvpn_install() {
     cp "$tmp/badvpn/build/udpgw/badvpn-udpgw" /usr/local/bin/badvpn-udpgw
     printf '%s\n' "$got" > "$CONF_DIR/badvpn.commit"; chmod 600 "$CONF_DIR/badvpn.commit" 2>/dev/null
     rm -rf "$tmp"
-    cat > /etc/systemd/system/badvpn-udpgw.service <<'EOF'
-[Unit]
-Description=BadVPN UDP Gateway
-After=network.target
-
-[Service]
-ExecStart=/usr/local/bin/badvpn-udpgw --listen-addr 127.0.0.1:7300 --max-clients 1000 --max-connections-for-client 100
-Restart=always
-RestartSec=3
-User=root
-
-[Install]
-WantedBy=multi-user.target
-EOF
-    systemctl daemon-reload 2>/dev/null
+    badvpn_write_unit
     systemctl enable --now badvpn-udpgw.service >/dev/null 2>&1
     sleep 1
     if systemctl is-active --quiet badvpn-udpgw.service; then
@@ -1417,19 +1511,8 @@ badvpn_uninstall() {
 }
 
 # --- udp-custom (HTTP Custom UDP tunnel) ---
-udpcustom_install() {
-    echo -e "${Y}--- Installing udp-custom ---${N}"
-    if [ -x /root/udp/udp-custom ]; then echo -e "${G}udp-custom is already installed.${N}"; press_enter; return; fi
-    if [ "$(uname -m)" != "x86_64" ]; then
-        echo -e "${R}Upstream udp-custom only publishes an amd64 binary (no arm64 binary at the pinned commit) - this server is $(uname -m).${N}"; press_enter; return
-    fi
+udpcustom_write_config() { # (re)write /root/udp/config.json
     mkdir -p /root/udp
-    echo "Downloading udp-custom binary (pinned commit ${UDPCUSTOM_COMMIT:0:12}, upstream: github.com/http-custom/udp-custom)..."
-    curl -fsSL --max-time 120 "https://raw.githubusercontent.com/http-custom/udp-custom/${UDPCUSTOM_COMMIT}/bin/udp-custom-linux-amd64" -o /root/udp/udp-custom \
-        || { echo -e "${R}Download failed.${N}"; press_enter; return; }
-    verify_sha256 /root/udp/udp-custom "$UDPCUSTOM_SHA256_AMD64" \
-        || { echo -e "${R}udp-custom checksum mismatch - refusing to install.${N}"; press_enter; return; }
-    chmod +x /root/udp/udp-custom
     cat > /root/udp/config.json <<'EOF'
 {
   "listen": ":36712",
@@ -1440,6 +1523,9 @@ udpcustom_install() {
   }
 }
 EOF
+}
+
+udpcustom_write_unit() { # (re)write the udp-custom systemd unit + reload
     cat > /etc/systemd/system/udp-custom.service <<'EOF'
 [Unit]
 Description=UDP Custom by ePro Dev. Team
@@ -1456,9 +1542,45 @@ RestartSec=2s
 [Install]
 WantedBy=multi-user.target
 EOF
+    systemctl daemon-reload 2>/dev/null
+}
+
+udpcustom_install() {
+    echo -e "${Y}--- Installing udp-custom ---${N}"
+    if [ -x /root/udp/udp-custom ]; then
+        # Repair: the binary may exist with no systemd unit (or no enable
+        # link) - then it cannot be managed and will not survive a reboot.
+        # Same repair pattern as ZiVPN.
+        if [ ! -f /etc/systemd/system/udp-custom.service ] || ! systemctl is-enabled --quiet udp-custom.service 2>/dev/null; then
+            echo -e "${Y}udp-custom binary exists but its systemd unit is missing - repairing...${N}"
+            [ -f /root/udp/config.json ] || udpcustom_write_config
+            udpcustom_write_unit
+            systemctl enable --now udp-custom.service >/dev/null 2>&1
+            sleep 1
+        fi
+        echo -e "${G}udp-custom is already installed.${N}"
+        echo -e " Status: $(systemctl is-active udp-custom.service 2>/dev/null || echo unknown)"
+        if systemctl is-active --quiet udp-custom.service; then
+            echo -e "${G}udp-custom is running (UDP :36712).${N}"
+        else
+            echo -e "${R}udp-custom is NOT running - check: systemctl status udp-custom${N}"
+        fi
+        press_enter; return
+    fi
+    if [ "$(uname -m)" != "x86_64" ]; then
+        echo -e "${R}Upstream udp-custom only publishes an amd64 binary (no arm64 binary at the pinned commit) - this server is $(uname -m).${N}"; press_enter; return
+    fi
+    mkdir -p /root/udp
+    echo "Downloading udp-custom binary (pinned commit ${UDPCUSTOM_COMMIT:0:12}, upstream: github.com/http-custom/udp-custom)..."
+    curl -fsSL --max-time 120 "https://raw.githubusercontent.com/http-custom/udp-custom/${UDPCUSTOM_COMMIT}/bin/udp-custom-linux-amd64" -o /root/udp/udp-custom \
+        || { echo -e "${R}Download failed.${N}"; press_enter; return; }
+    verify_sha256 /root/udp/udp-custom "$UDPCUSTOM_SHA256_AMD64" \
+        || { echo -e "${R}udp-custom checksum mismatch - refusing to install.${N}"; press_enter; return; }
+    chmod +x /root/udp/udp-custom
+    udpcustom_write_config
+    udpcustom_write_unit
     sysctl -w net.core.rmem_max=83886080 >/dev/null 2>&1
     sysctl -w net.core.wmem_max=83886080 >/dev/null 2>&1
-    systemctl daemon-reload 2>/dev/null
     systemctl enable --now udp-custom.service >/dev/null 2>&1
     sleep 1
     if systemctl is-active --quiet udp-custom.service; then
@@ -1541,6 +1663,14 @@ wsproxy_install() {
         *) echo -e "${R}Invalid version.${N}"; press_enter; return ;;
     esac
     read -rp "👉 Enter port(s) for Websockets Proxy (e.g., 80 or 8080 8888) [80]: " ports; ports="${ports:-80}"
+    # Re-install: the running proxy itself holds the port, so stop it first
+    # or the availability check below would refuse the re-install. The unit
+    # stays enabled, so the watchdog revives it within 5 minutes if the
+    # install then fails.
+    if systemctl is-active --quiet falconproxy.service 2>/dev/null; then
+        echo -e "${C}Stopping the running Websockets Proxy first (re-install)...${N}"
+        systemctl stop falconproxy.service 2>/dev/null
+    fi
     for p in $ports; do
         if ! [[ "$p" =~ ^[0-9]+$ ]] || [ "$p" -lt 1 ] || [ "$p" -gt 65535 ]; then
             echo -e "${R}Invalid port: $p${N}"; press_enter; return
@@ -1614,9 +1744,18 @@ wsproxy_uninstall() {
 nginx_install_manage() {
     if ! command -v nginx >/dev/null 2>&1; then
         echo -e "${Y}--- Installing Nginx Proxy (80/443) ---${N}"
-        apt_install nginx openssl
         local wsport="8080"
         [ -f /etc/falconproxy/ports ] && wsport="$(awk '{print $1}' /etc/falconproxy/ports)"
+        # Nginx cannot share port 80 with the Websockets Proxy: it would
+        # listen on 80 and proxy to 127.0.0.1:80 (itself). Refuse rather than
+        # break the working WS path; move the proxy to another port first.
+        # Checked BEFORE apt_install, so a refused install never downloads.
+        if [ "$wsport" = "80" ]; then
+            echo -e "${R}Websockets Proxy already uses port 80 - Nginx cannot also listen on 80 (it would proxy to itself).${N}"
+            echo -e "${Y}Reinstall the Websockets Proxy on another port (e.g. 8080) first, then install Nginx.${N}"
+            press_enter; return
+        fi
+        apt_install nginx openssl
         if [ ! -f /etc/nginx/kok.crt ]; then
             openssl req -new -newkey rsa:2048 -days 3650 -nodes -x509 \
                 -subj "/C=MM/ST=Yangon/L=Yangon/O=KOK/CN=localhost" \
@@ -1654,8 +1793,13 @@ EOF
             systemctl enable --now nginx >/dev/null 2>&1; systemctl reload nginx 2>/dev/null || systemctl restart nginx 2>/dev/null
             # Restart=always override (kok-watchdog.sh --ensure-only, best-effort)
             watchdog_ensure_only
-            echo -e "${G}SUCCESS: Nginx Proxy is active on 80/443 -> Websockets Proxy port $wsport.${N}"
-            log "NGINX install backend=$wsport"
+            sleep 1
+            if systemctl is-active --quiet nginx.service 2>/dev/null; then
+                echo -e "${G}SUCCESS: Nginx Proxy is active on 80/443 -> Websockets Proxy port $wsport.${N}"
+                log "NGINX install backend=$wsport"
+            else
+                echo -e "${R}Nginx config is valid but the service did not start - check: systemctl status nginx${N}"
+            fi
         else echo -e "${R}nginx config test failed - run: nginx -t${N}"; fi
         press_enter
         return
@@ -1796,6 +1940,14 @@ xui_install() {
     # via a drop-in (kok-watchdog.sh) and apply it now.
     watchdog_ensure_only
     if systemctl is-active --quiet x-ui 2>/dev/null; then systemctl restart x-ui 2>/dev/null; fi
+    sleep 1
+    # Active is not enough: the panel must also be listening (its port is
+    # chosen inside the upstream installer, so check for any x-ui listener).
+    if systemctl is-active --quiet x-ui 2>/dev/null && ss -tlnp 2>/dev/null | grep -q 'x-ui'; then
+        echo -e "${G}SUCCESS: X-UI Panel is active.${N}"
+    else
+        echo -e "${R}X-UI Panel did not start - check: systemctl status x-ui${N}"
+    fi
     log "XUI install attempted (alireza0 latest)"
     press_enter
 }
@@ -1852,7 +2004,7 @@ protocol_manager() {
             4) udpcustom_uninstall ;;
             5) ssltunnel_install ;;
             6) ssltunnel_uninstall ;;
-            7) if [ -f "$DNSTT_DIR/domain.txt" ]; then dnstt_info; else dnstt_setup; fi ;;
+            7) dnstt_menu ;;
             8) dnstt_remove ;;
             9) wsproxy_install ;;
             10) wsproxy_uninstall ;;
@@ -2212,6 +2364,7 @@ restore_accounts() {
                 cp -a "$tmp/etc/kok-manager/dnstt/." "$DNSTT_DIR/"
                 chmod 700 "$DNSTT_DIR"; chmod 600 "$DNSTT_DIR/server.key" 2>/dev/null; chmod 644 "$DNSTT_DIR/server.pub" 2>/dev/null
                 keys_restored="DNSTT"
+                systemctl enable dnstt.service 2>/dev/null || true
                 systemctl restart dnstt.service 2>/dev/null || true
             fi
             if [ -f "$tmp/etc/kok-manager/dtproxy/server.key" ]; then
@@ -2219,6 +2372,7 @@ restore_accounts() {
                 cp -a "$tmp/etc/kok-manager/dtproxy/." "$DTP_DIR/"
                 chmod 700 "$DTP_DIR"; chmod 600 "$DTP_DIR/server.key" 2>/dev/null; chmod 644 "$DTP_DIR/server.pub" 2>/dev/null
                 keys_restored="$keys_restored DT Proxy"
+                systemctl enable kok-dtproxy.service 2>/dev/null || true
                 systemctl restart kok-dtproxy.service 2>/dev/null || true
             fi
         fi
@@ -2239,7 +2393,10 @@ restore_accounts() {
                 # append the full backup line (bandwidth included) while
                 # holding the lock - db_append_line would re-lock (deadlock).
                 # Exact-field match: a backup with both "alice" and "malice"
-                # must not append the wrong line.
+                # must not append the wrong line. Drop a stale line for this
+                # user first, or a DB entry left by a manually deleted Linux
+                # account would be duplicated by the append.
+                _db_remove "$u"
                 awk -F'|' -v u="$u" '$1==u' "$rdb" >> "$DB"
                 bw_rule_add "$u"
                 rereg=$((rereg+1))
@@ -2253,6 +2410,10 @@ restore_accounts() {
         useradd -M -s /bin/false "$u" 2>/dev/null || { skipped=$((skipped+1)); continue; }
         echo "$u:$p" | chpasswd
         chage -E "$(date -d "@$e" '+%Y-%m-%d')" -m 0 -M 99999 -I -1 "$u"
+        # Drop a stale DB line first (see the orphan path above): without it
+        # a user whose Linux account was deleted outside the menu would end
+        # up with two lines, and lookups would read the stale first one.
+        _db_remove "$u"
         awk -F'|' -v u="$u" '$1==u' "$rdb" >> "$DB"
         bw_rule_add "$u"
         restored=$((restored+1))
