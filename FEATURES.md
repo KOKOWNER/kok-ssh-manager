@@ -309,6 +309,22 @@ Source files read end to end: `kok-menu.sh` (2,080 lines), `install.sh`,
       `sshd_config.kokbak` (first time only), sets/replaces the `Banner` line,
       restarts ssh service. Remove: deletes the `Banner` line for this file,
       removes banner file, restarts ssh.
+- [ ] Live banner [3] (off by default): writes marker
+      `/etc/kok-manager/banner.live` + cron `/etc/cron.d/kok-livebanner`
+      (`* * * * * root /usr/local/kok-manager/kok-menu.sh --update-banner`),
+      regenerates the banner immediately and every minute. Format (plain text,
+      never ANSI — sshd shows it raw):
+      `KOK CHANNEL` / `Traffic: RX x.xx GB | TX y.yy GB | Total z.zz GB`
+      (default-route iface stats since boot; `Traffic: n/a` if unreadable) /
+      `Online users: N` or `Online users: N (name1, name2)`. "Online" =
+      managed SSH users with a live `who` session (DNSTT/WS-proxy users count,
+      they authenticate via SSH; VLESS/VMess users are not SSH users).
+      Static [1] and Remove [2] turn live off first (marker + cron removed).
+      Full uninstall removes the live cron file + marker. `--update-banner`
+      (handled before the root/activation checks) only rewrites the banner
+      file. Option [3] also sets the `Banner` line in `sshd_config` itself
+      (same as [1]: backup, replace-or-append, restart sshd), so the live
+      banner shows immediately with nothing extra to do.
 
 ## 13. Auto-Reboot — menu option 15
 
@@ -338,7 +354,7 @@ Source files read end to end: `kok-menu.sh` (2,080 lines), `install.sh`,
       Disables/removes all KOK units (incl. legacy `kok-dnstt*`), removes
       binaries, stunnel files, nginx KOK config, `/root/udp`, `/etc/zivpn`,
       `/etc/falconproxy`, DNSTT firewall rules, torrent rules + marker,
-      Restart drop-ins, banner line, cron files, `/usr/local/bin/menu`,
+      Restart drop-ins, banner line, live-banner marker + cron file, cron files, `/usr/local/bin/menu`,
       `/usr/local/bin/kok-genkey`, `$BASE_DIR`, log file. Exits 0.
       (Audit fix: no duplicated `disable --now kok-dnstt...` line; kokbw
       iptables rules are removed via `bw_rule_del`.)
