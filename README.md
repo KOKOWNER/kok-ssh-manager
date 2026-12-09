@@ -66,7 +66,7 @@ Protocol Manager ထဲက `[7] Install/View DNSTT (Port 53)`:
 
 - **Setup** – မူရင်း script ရဲ့ flow အတိုင်း:
   1. Port 53 ကို လွှတ်ပေး (systemd-resolved ကို ရပ်)၊ port လွတ်/မလွတ် စစ်
-  2. Forward ရွေး: `[1]` SSH (local SSH port) / `[2]` V2Ray backend (port 8787)
+  2. Forward ရွေး: `[1]` SSH (local SSH port) / `[2]` V2Ray backend (port 8787) — ရွေးထားတဲ့ backend မှာ တကယ် နားထောင်နေတဲ့ service ရှိမရှိ အရင် စစ်တယ်၊ V2Ray 8787 သေနေရင် SSH forward ကို ပြောင်းဖို့ မေးတယ်
   3. DNS records: `auto` (parent domain ထည့်ရုံနဲ့ nameserver + tunnel domain auto ထုတ်) / `custom` (nameserver domain + tunnel domain ကိုယ်တိုင် ထည့်)
   4. MTU ထည့် (သို့) Enter = default
   5. Key အသစ် auto ထုတ် (`server.key` / `server.pub`)၊ `dnstt` systemd service အနေနဲ့ UDP **53 တိုက်ရိုက်** run
