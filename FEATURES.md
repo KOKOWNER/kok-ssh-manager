@@ -140,9 +140,17 @@ Source files read end to end: `kok-menu.sh` (2,080 lines), `install.sh`,
 - [ ] `dnstt_setup [preset-domain]`: migrates legacy v2 units (`kok-dnstt`,
       `kok-dnstt-fw` removed, redirect rules deleted). Stops `systemd-resolved`
       (records resolv.conf target, writes 1.1.1.1/8.8.8.8, marks
-      `.resolved_stopped`). Checks UDP :53 free via `ss` (stops if busy).
-      Firewall note (ufw/firewalld). Forward choice: [1] SSH (local port),
-      [2] V2Ray 8787 (default). Domain: preset from CloudFlare flow, or
+      `.resolved_stopped`); an abort restores resolved automatically
+      (RETURN trap — only when DNSTT itself is not running; a successful
+      setup keeps resolved stopped while DNSTT owns :53). Checks UDP :53
+      free via `ss`, ignoring `dnstt-server` itself (re-setup does not stop
+      the running service first; an orphan dnstt-server is hard-stopped
+      just before the fresh service starts). Firewall note (ufw/firewalld).
+      Forward choice: [1] SSH (local port), [2] V2Ray 8787 (default) —
+      the chosen upstream is pre-flight-checked with `ss` before any
+      domain/key work: a dead 8787 offers the SSH forward instead (and
+      aborts if SSH is dead too), so SUCCESS can never mean "forwarding
+      into nothing". Domain: preset from CloudFlare flow, or
       auto (parent domain -> `ns<rand6>.<parent>` / `tun<rand6>.<parent>`) or
       custom (nameserver + tunnel domain). Domain validation (lowercase,
       dotted, valid chars). MTU prompt (100-9000, else default).
@@ -151,7 +159,9 @@ Source files read end to end: `kok-menu.sh` (2,080 lines), `install.sh`,
       `dnstt_derive_pub`, probe-run fallback, shown for confirmation before
       anything is written — the prompt warns it wants the PRIVATE key, not
       the public key from the details), [3] keep the current key
-      (same public key; only offered when one exists). Keys land in
+      (same public key; only offered when one exists). A regenerated or
+      custom key is re-synced to DT Proxy (key + pub copied, service
+      restarted if it was active) so the two never desync. Keys land in
       `server.key`/`server.pub` (600/644) with stdout-parse fallback.
       Backup (option 16) also tars `dnstt/` + `dtproxy/` key dirs when they
       exist (backup file chmod 600); restore (option 17) offers to put the
@@ -159,11 +169,16 @@ Source files read end to end: `kok-menu.sh` (2,080 lines), `install.sh`,
       uninstall (T21 covers the restore). Writes unit (`dnstt.service`, `-udp :53`,
       `-privkey-file`, optional `-mtu`, `Restart=always`, `RestartSec=3`),
       saves `domain.txt` / `ns.txt` / `forward.txt` / `mtu.txt`, enables +
-      restarts, reports success/failure, prints details.
+      restarts. SUCCESS requires `systemctl is-active` AND UDP :53 actually
+      listening (is-active alone can lie during a Restart=always crash
+      loop); otherwise an honest failure with `systemctl status` + journal.
+      Prints details.
 - [ ] `dnstt_details`: Tunnel Domain / Public Key / Forwarding To / NS Record +
       the two one-time DNS records (A `<ns>` -> server IP, NS `<domain>` -> `<ns>`).
 - [ ] `dnstt_info` / `dnstt_restart` / `dnstt_remove` (removes unit, rules,
-      restores resolved, deletes `$DNSTT_DIR` + binary, logs).
+      restores resolved, deletes `$DNSTT_DIR` + binary, logs). Protocol
+      menu option 7 opens the `dnstt_menu` submenu (setup/re-setup,
+      details, restart, remove) — it was previously unreachable dead code.
 - [ ] `dnstt_derive_pub`: X25519 pubkey from 64-hex privkey via openssl DER.
 - [ ] `dnstt_pub_from_run`: fallback — brief probe run of the binary, grep `pubkey`.
 - [ ] `dnstt_binary_ok`: ELF check + real `-gen-key` run emitting 64-hex keys.
@@ -184,14 +199,19 @@ Source files read end to end: `kok-menu.sh` (2,080 lines), `install.sh`,
 
 - [ ] Second direct DNSTT endpoint on its own UDP port (no DNS delegation).
 - [ ] `dtproxy_setup`: domain label prompt (validated), UDP port [5500]
-      (1-65535). Key: reuse DNSTT `server.key` if present, else
+      (1-65535). The UDP port is checked free before any key/unit work
+      (a running DT Proxy is stopped first on re-setup, same pattern as
+      the WS proxy), and the details block prints only if the service is
+      active AND the UDP port is listening — otherwise an honest
+      "did not start" message. Key: reuse DNSTT `server.key` if present, else
       **`dnstt_choose_key` (audit B1 — properly defined)**: reuse existing
       DNSTT key, else offer to generate a fresh one (`-gen-key`, stdout-parse
       fallback), prompts on stderr only (stdout = the key), decline -> fail.
       Derives pubkey (openssl, else probe run), saves `server.key` (600),
       `server.pub`, `domain.txt`, `port.txt`. Writes unit
       `kok-dtproxy.service` (`-udp :<port>`, forwards to SSH, `Restart=always`),
-      enables + restarts, prints resolver/port/domain/pubkey/status.
+      enables (so it survives a reboot and the watchdog covers it) + restarts,
+      prints resolver/port/domain/pubkey/status.
 - [ ] Menu: setup/re-setup, restart, remove (unit + `$DTP_DIR`).
 
 ## 8. Protocol & Panel Management — menu option 9
@@ -207,7 +227,9 @@ Source files read end to end: `kok-menu.sh` (2,080 lines), `install.sh`,
       record commit in `/etc/kok-manager/badvpn.commit`; unit
       `badvpn-udpgw.service` (`--listen-addr 127.0.0.1:7300 --max-clients 1000
       --max-connections-for-client 100`, `Restart=always`); enable --now.
-      Uninstall removes unit + binary + reload.
+      Uninstall removes unit + binary + reload. Already-installed: repairs
+      a missing unit via `badvpn_write_unit` (same unit content) and reports
+      the honest running/NOT-running status instead of printing details.
 - [ ] udp-custom (3/4): install only if `/root/udp/udp-custom` missing; amd64
       only (arm64 cleanly refused). Download pinned commit `c76058cd…` from
       `raw.githubusercontent.com/http-custom/udp-custom/<commit>/bin/udp-custom-linux-amd64`,
@@ -215,7 +237,10 @@ Source files read end to end: `kok-menu.sh` (2,080 lines), `install.sh`,
       (listen `:36712`, stream_buffer 33554432, receive_buffer 83886080,
       auth passwords). Unit `udp-custom.service` (`Restart=always`,
       `RestartSec=2s`, WorkingDirectory /root/udp). sysctl rmem/wmem 83886080.
-      Uninstall removes unit + `/root/udp`.
+      Uninstall removes unit + `/root/udp`. Already-installed: repairs a
+      missing unit (`udpcustom_write_unit`) and a missing config
+      (`udpcustom_write_config`), and reports the honest running/NOT-running
+      status instead of printing details.
 - [ ] SSL Tunnel (5/6): install only if `/etc/stunnel/kok.conf` missing;
       `apt_install stunnel4`; self-signed cert (RSA 2048, 3650 days,
       `/C=MM/.../CN=localhost`) -> `kok.key`/`kok.crt`/`kok.pem` (600);
@@ -234,12 +259,19 @@ Source files read end to end: `kok-menu.sh` (2,080 lines), `install.sh`,
       (`dnstt_install_go`). Save `/etc/falconproxy/profile` + `/etc/falconproxy/ports`.
       Unit `falconproxy.service` (`-ports "<ports>" -backend 127.0.0.1:<ssh>
       -profile <profile>`, `Restart=always`); enable --now; report.
+      Re-install stops a running falconproxy first, so the port-free check
+      does not refuse while the proxy itself holds the port (the unit stays
+      enabled, so the watchdog revives it if the install then fails).
       Uninstall removes unit + binary + `/etc/falconproxy`.
 - [ ] Nginx Proxy (11): if nginx missing: install nginx + openssl, self-signed
       cert `/etc/nginx/kok.crt/.key`, config `/etc/nginx/conf.d/kok-ws-proxy.conf`
       (80 + 443 ssl default_server, proxy_pass to first falconproxy port,
       default 8080, Upgrade headers), `nginx -t`, enable --now + reload,
-      watchdog `--ensure-only`. If installed: manage submenu — restart,
+      watchdog `--ensure-only`. SUCCESS requires the service actually
+      active, not just a passing config test. Install is REFUSED (before
+      any download) while the Websockets Proxy holds port 80 — nginx would
+      listen on 80 and proxy to 127.0.0.1:80 (itself); move the proxy to
+      another port first. If installed: manage submenu — restart,
       view config, remove KOK config only (nginx package kept), back.
 - [ ] ZiVPN (16/17): install only if `/usr/local/bin/zivpn` missing; runs the
       OFFICIAL installer `zi.sh` from `zahidbd2/udp-zivpn` (main) — no checksum,
@@ -262,7 +294,12 @@ Source files read end to end: `kok-menu.sh` (2,080 lines), `install.sh`,
       confirm `[y/N]`. Downloads `https://x-ui.alireza0.dev/install.sh` and
       runs `bash <installer>` with no version arg (installer prompts for
       port/user/password). Afterwards runs watchdog `--ensure-only`
-      for the x-ui Restart drop-in and restarts x-ui if active. Logs.
+      for the x-ui Restart drop-in and restarts x-ui if active. Prints a
+      real end verdict: SUCCESS only if `systemctl is-active x-ui` AND an
+      x-ui TCP listener exists (the panel port is chosen inside the
+      upstream installer), otherwise an honest "did not start" message.
+      Logs. (An old 3x-ui still counts as "already installed" — uninstall
+      it first via Protocol 13.)
       Uninstall: confirm, hard-stop verification, remove unit + `/usr/local/x-ui`
       + `/etc/x-ui`.
 - [ ] Protocol manager menu numbering kept exactly: 1-13, 16, 17, 0 (16/17 for
@@ -345,7 +382,11 @@ Source files read end to end: `kok-menu.sh` (2,080 lines), `install.sh`,
       expiry from backup, append full line, `bw_rule_add`; orphan Linux user
       -> per-user y/n prompt to re-register from the backup (password/expiry
       from backup, `chpasswd` + `chage` + append line + `bw_rule_add`,
-      log `RESTORE-REREGISTER`). Reports restored / re-registered / skipped.
+      log `RESTORE-REREGISTER`). A stale line for the same username is
+      removed before the fresh append, so a restore never leaves duplicate
+      DB lines. If the backup also has DNSTT/DT Proxy keys, it offers to
+      restore them too (key dirs copied back, perms fixed, services
+      enabled + restarted). Reports restored / re-registered / skipped.
 - [ ] `uninstall`: confirm `[y/N]`; ask "Also DELETE all managed SSH accounts?
       [y/N]". Yes -> delete accounts (`bw_rule_del`, `bw_state_clean`,
       `pkill`, `userdel -r`) and remove `$CONF_DIR` entirely. No -> keep the
@@ -465,6 +506,18 @@ Source files read end to end: `kok-menu.sh` (2,080 lines), `install.sh`,
       + full run + port-53 hint, wsproxy.go structural checks,
       `dnstt_choose_key` reuse/generate/decline, `verify_sha256`/`verify_elf`,
       `restore_accounts` orphan flow, unknown user.
+- [ ] 56 checks, all passing (two consecutive full runs). Added for the
+      2026-12-09 teacher-parity / functional review: T31 DT Proxy enable;
+      T32/T32b DNSTT re-setup does not stop the running service; T33 WS
+      proxy re-install while running; T34 restore dedupes stale DB lines;
+      T35 key restore enables services; T36 option 7 opens `dnstt_menu`;
+      T37/T38 badvpn / udp-custom already-installed unit repair; T39a/T39b/T39c
+      X-UI end verdict (incl. active-but-no-listener); T40a/T40b nginx
+      end verdict; T41 nginx refuses while WS proxy holds :80; T42/T42b/T42c
+      DNSTT upstream pre-flight + :53-listening check; T43 DNSTT key
+      regeneration re-syncs DT Proxy; T44a/T44b DT Proxy port-free check +
+      details only on a live service; T45a/T45b/T45c aborted DNSTT setup
+      restores systemd-resolved (or correctly does not).
 - [ ] `bash -n` on every shell script; `gofmt`/`go vet`/`go build` on
       wsproxy.go if a Go toolchain exists (none in this sandbox — structural
       review only, stated plainly).
@@ -499,3 +552,9 @@ Source files read end to end: `kok-menu.sh` (2,080 lines), `install.sh`,
 - [ ] X-UI installer behaviour after the checksum gate (it prompts the operator
       for port/user/password on screen).
 - [ ] `check_activation` edge case: a lost `keys.txt` forces re-activation.
+- [ ] New 2026-12-09 checks still need LIVE confirmation on the VPS (all are
+      stub-verified only): DNSTT pre-flight on a dead 8787 + the SSH-forward
+      offer, UDP :53 actually listening after a crash-loop, DT Proxy busy-port
+      refusal, nginx :80 refusal with a real falconproxy on :80, aborted DNSTT
+      setup leaving DNS working, DNSTT key regeneration re-syncing a live
+      DT Proxy.
