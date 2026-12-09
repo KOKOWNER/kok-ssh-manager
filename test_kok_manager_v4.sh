@@ -120,7 +120,13 @@ case "$cmd" in
       if grep -qx "$u" "$STUB_ENABLED" 2>/dev/null; then echo "$u enabled"; else echo "$u disabled"; fi
     done < "$STUB_UNITS"; exit 0 ;;
   enable)
-    for u in "$@"; do [ "$u" = "--now" ] && continue; grep -qx "$u" "$STUB_ENABLED" 2>/dev/null || echo "$u" >> "$STUB_ENABLED"; done; exit 0 ;;
+    # real `enable --now` also starts the unit; honour that (skip on restart-fail)
+    now=0; for u in "$@"; do [ "$u" = "--now" ] && now=1; done
+    for u in "$@"; do
+      [ "$u" = "--now" ] && continue
+      grep -qx "$u" "$STUB_ENABLED" 2>/dev/null || echo "$u" >> "$STUB_ENABLED"
+      if [ "$now" = "1" ]; then grep -qx "$u" "$STUB_RESTART_FAIL" 2>/dev/null || { grep -qx "$u" "$STUB_ACTIVE" 2>/dev/null || echo "$u" >> "$STUB_ACTIVE"; }; fi
+    done; exit 0 ;;
   disable)
     for u in "$@"; do [ "$u" = "--now" ] && continue; grep -vx "$u" "$STUB_ENABLED" 2>/dev/null > "$STUB_ENABLED.tmp" && mv "$STUB_ENABLED.tmp" "$STUB_ENABLED"; done; exit 0 ;;
   restart|start)
@@ -584,6 +590,23 @@ rm -rf /etc/zivpn
 
 echo
 echo "============================================================"
+# ---------- T27: wsproxy_install defaults to v0 + port 80 (teacher's) ----------
+rm -rf /etc/falconproxy /usr/local/bin/falconproxy /etc/systemd/system/falconproxy.service
+sed -i '/^falconproxy.service$/d' "$STUB_ACTIVE" "$STUB_ENABLED" 2>/dev/null || true
+: > "$STUB_CALLS"
+printf '\n\n' | wsproxy_install > "$TDIR/t27.out" 2> "$TDIR/t27.err"
+if [ "$(cat /etc/falconproxy/profile 2>/dev/null)" = "v0" ] \
+   && [ "$(cat /etc/falconproxy/ports 2>/dev/null)" = "80" ] \
+   && grep -q 'curl -fsSL --max-time 120 https://github.com/KOKOWNER/kok-ssh-manager/releases/download/tools-v1/falconproxy-linux-amd64' "$STUB_CALLS" \
+   && grep -q 'SUCCESS: Websockets Proxy v0-WebSockets is installed and active' "$TDIR/t27.out" \
+   && grep -q 'WSPROXY install profile=v0 ports=80' "$LOG_FILE"; then
+  ok "T27 wsproxy_install: Enter/Enter defaults to v0 profile + port 80 (teacher's)"
+else
+  notok "T27 wsproxy_install defaults (profile: $(cat /etc/falconproxy/profile 2>/dev/null), ports: $(cat /etc/falconproxy/ports 2>/dev/null), out: $(tail -3 "$TDIR/t27.out" | tr '\n' ';'))"
+fi
+rm -rf /etc/falconproxy /usr/local/bin/falconproxy /etc/systemd/system/falconproxy.service
+sed -i '/^falconproxy.service$/d' "$STUB_ACTIVE" "$STUB_ENABLED" 2>/dev/null || true
+
 echo "RESULT: $PASS passed, $FAIL failed"
 echo "============================================================"
 [ "$FAIL" -eq 0 ]
