@@ -226,7 +226,8 @@ Source files read end to end: `kok-menu.sh` (2,080 lines), `install.sh`,
       `kok.crt` (audit fix: key/cert no longer left behind) and restarts stunnel4.
 - [ ] Websockets Proxy (9/10): profile picker [1] v1.2-RustFast (`rustfast`),
       [2] v1-vodafoneIE (`vodafone`), [3] v0-WebSockets (`v0`), [0] cancel.
-      Port prompt (space-separated, default 8080), each validated 1-65535
+      DEFAULT is [3] v0 + port 80 (teacher's setup, 2026-12-09).
+      Port prompt (space-separated, default 80), each validated 1-65535
       and free (`port_busy`). `fw_note`. Arch detect (amd64/arm64).
       Download falconproxy from tools-v1 (`$DNSTT_REL/falconproxy-linux-$arch`);
       if unavailable, build from `$KOK_RAW/wsproxy.go` with Go
@@ -402,7 +403,7 @@ Source files read end to end: `kok-menu.sh` (2,080 lines), `install.sh`,
 
 ## 19. wsproxy.go (falconproxy-compatible WebSocket -> SSH proxy)
 
-- [ ] Flags: `-ports` (space-separated, default `8080`), `-backend`
+- [ ] Flags: `-ports` (space-separated, default `80`), `-backend`
       (default `127.0.0.1:22`), `-profile` (`rustfast` | `vodafone` | `v0`).
 - [ ] Listens on each port; per-connection goroutine; `sync.WaitGroup`.
 - [ ] WebSocket upgrade: parses headers (max 64), requires
