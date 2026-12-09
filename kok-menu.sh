@@ -31,6 +31,8 @@ KEYS_FILE="$CONF_DIR/keys.txt"
 ACT_FILE="$CONF_DIR/.activated"
 LOG_FILE="/var/log/kok-manager.log"
 BANNER_FILE="$CONF_DIR/banner.txt"
+BANNER_LIVE_MARKER="$CONF_DIR/banner.live"
+BANNER_LIVE_CRON="/etc/cron.d/kok-livebanner"
 
 DNSTT_DIR="$CONF_DIR/dnstt"
 DNSTT_BIN="/usr/local/bin/dnstt-server"
@@ -2046,15 +2048,54 @@ cloudflare_menu() {
 }
 
 # ---------- SSH Banner Config ----------
+# Regenerate $BANNER_FILE with live values (KOK CHANNEL + Traffic + online
+# users). Plain text only -- sshd shows the banner raw before login, so never
+# put ANSI colour codes in it. Non-interactive: safe to run from cron.
+banner_update_live() {
+    local iface rx tx line2 line3 ol n names
+    mkdir -p "$CONF_DIR" 2>/dev/null
+    iface="$(ip route 2>/dev/null | awk '/^default/{print $5; exit}')"
+    [ -z "$iface" ] && iface="$(ls /sys/class/net 2>/dev/null | grep -v '^lo$' | head -1)"
+    if [ -n "$iface" ] && [ -f "/sys/class/net/$iface/statistics/rx_bytes" ] && [ -f "/sys/class/net/$iface/statistics/tx_bytes" ]; then
+        rx="$(cat "/sys/class/net/$iface/statistics/rx_bytes")"
+        tx="$(cat "/sys/class/net/$iface/statistics/tx_bytes")"
+        line2="$(awk -v r="$rx" -v t="$tx" 'BEGIN{printf "Traffic: RX %.2f GB | TX %.2f GB | Total %.2f GB", r/1073741824, t/1073741824, (r+t)/1073741824}')"
+    else
+        line2="Traffic: n/a"
+    fi
+    ol="$(online_users)"
+    if [ -z "$ol" ]; then
+        line3="Online users: 0"
+    else
+        n="$(printf '%s\n' "$ol" | grep -c .)"
+        names="$(printf '%s\n' "$ol" | paste -sd ',' - | sed 's/,/, /g')"
+        line3="Online users: $n ($names)"
+    fi
+    {
+        printf '%s\n' "KOK CHANNEL"
+        printf '%s\n' "$line2"
+        printf '%s\n' "$line3"
+    } > "$BANNER_FILE"
+    chmod 644 "$BANNER_FILE"
+}
+
+# Turn the live banner off: remove the marker + the updater cron file.
+banner_live_off() {
+    rm -f "$BANNER_LIVE_MARKER" "$BANNER_LIVE_CRON"
+}
+
 ssh_banner() {
     echo -e "${Y}--- SSH BANNER CONFIG ---${N}"
     if [ -f "$BANNER_FILE" ]; then echo -e " Current banner: ${G}$(cat "$BANNER_FILE")${N}"; else echo -e " Current banner: ${R}(none)${N}"; fi
+    if [ -f "$BANNER_LIVE_MARKER" ]; then echo -e " Live banner: ${G}ON (updates every minute)${N}"; fi
     echo -e " ${W}[1]${N} Set banner text (shown in apps before login)"
     echo -e " ${W}[2]${N} Remove banner"
+    echo -e " ${W}[3]${N} Live banner (KOK CHANNEL + Traffic + Online users, auto-updates every minute)"
     echo -e " ${W}[0]${N} Back"
     read -rp " Choose: " bc
     case "$bc" in
         1)
+            banner_live_off
             read -rp "Banner text: " bt
             [ -z "$bt" ] && { echo "Cancelled."; press_enter; return; }
             printf '%s\n' "$bt" > "$BANNER_FILE"; chmod 644 "$BANNER_FILE"
@@ -2068,10 +2109,28 @@ ssh_banner() {
             log "BANNER set"
             echo -e "${G}Banner set and SSH restarted.${N}" ;;
         2)
+            banner_live_off
             sed -i "\|^[[:space:]]*Banner[[:space:]]\+$BANNER_FILE|d" /etc/ssh/sshd_config 2>/dev/null
             rm -f "$BANNER_FILE"
             systemctl restart "$(ssh_service)" 2>/dev/null || service "$(ssh_service)" restart 2>/dev/null
             echo -e "${G}Banner removed.${N}" ;;
+        3)
+            touch "$BANNER_LIVE_MARKER"
+            printf '%s\n' "* * * * * root /usr/local/kok-manager/kok-menu.sh --update-banner >/dev/null 2>&1" > "$BANNER_LIVE_CRON"
+            chmod 644 "$BANNER_LIVE_CRON"
+            banner_update_live
+            log "BANNER live on"
+            echo -e "${G}Live banner ON - updates every minute.${N}"
+            echo -e "${W}Current banner:${N}"
+            cat "$BANNER_FILE"
+            [ -f /etc/ssh/sshd_config.kokbak ] || cp /etc/ssh/sshd_config /etc/ssh/sshd_config.kokbak 2>/dev/null
+            if grep -qE '^[[:space:]]*Banner[[:space:]]' /etc/ssh/sshd_config; then
+                sed -i "s|^[[:space:]]*Banner[[:space:]].*|Banner $BANNER_FILE|" /etc/ssh/sshd_config
+            else
+                echo "Banner $BANNER_FILE" >> /etc/ssh/sshd_config
+            fi
+            systemctl restart "$(ssh_service)" 2>/dev/null || service "$(ssh_service)" restart 2>/dev/null
+            echo -e "${G}Banner line set in sshd_config, SSH restarted.${N}" ;;
         *) echo "Back." ;;
     esac
     press_enter
@@ -2251,7 +2310,8 @@ uninstall() {
           /etc/systemd/system/sshd.service.d/10-kok-restart.conf
     systemctl daemon-reload 2>/dev/null
     sed -i "\|^[[:space:]]*Banner[[:space:]]\+$BANNER_FILE|d" /etc/ssh/sshd_config 2>/dev/null
-    rm -f /etc/cron.d/kok-manager /etc/cron.d/kok-autoreboot /usr/local/bin/menu /usr/local/bin/kok-genkey
+    rm -f /etc/cron.d/kok-manager /etc/cron.d/kok-autoreboot /usr/local/bin/menu /usr/local/bin/kok-genkey /etc/cron.d/kok-livebanner
+    rm -f "$CONF_DIR/banner.live"
     rm -rf "$BASE_DIR"
     if [ "$delete_accts" = "1" ]; then
         rm -rf "$CONF_DIR"
@@ -2295,6 +2355,9 @@ print_main_menu() {
 }
 
 # ---------- 14. Main menu ----------
+# Cron entry point for the live banner (no root check, no activation gate:
+# the updater only rewrites the banner file). See banner_update_live.
+if [ "${1:-}" = "--update-banner" ]; then banner_update_live; exit 0; fi
 [ "$(id -u)" = "0" ] || { echo -e "${R}Please run as root (sudo menu).${N}"; exit 1; }
 check_activation
 
