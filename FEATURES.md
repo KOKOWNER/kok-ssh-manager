@@ -172,6 +172,10 @@ Source files read end to end: `kok-menu.sh` (2,080 lines), `install.sh`,
       restarts. SUCCESS requires `systemctl is-active` AND UDP :53 actually
       listening (is-active alone can lie during a Restart=always crash
       loop); otherwise an honest failure with `systemctl status` + journal.
+      The `ss` port checks read BOTH `$4` and `$5`: real `ss` output has no
+      Netid column ($4 is the local address, $5 the peer) — the old `$5`-only
+      read saw the peer (`*:*`) and falsely reported "did not start" on a
+      live server (Dec 9). The test stub `ss` now emits the real layout.
       Prints details.
 - [ ] `dnstt_details`: Tunnel Domain / Public Key / Forwarding To / NS Record +
       the two one-time DNS records (A `<ns>` -> server IP, NS `<domain>` -> `<ns>`).
@@ -506,7 +510,7 @@ Source files read end to end: `kok-menu.sh` (2,080 lines), `install.sh`,
       + full run + port-53 hint, wsproxy.go structural checks,
       `dnstt_choose_key` reuse/generate/decline, `verify_sha256`/`verify_elf`,
       `restore_accounts` orphan flow, unknown user.
-- [ ] 56 checks, all passing (two consecutive full runs). Added for the
+- [ ] 57 checks, all passing (two consecutive full runs). Added for the
       2026-12-09 teacher-parity / functional review: T31 DT Proxy enable;
       T32/T32b DNSTT re-setup does not stop the running service; T33 WS
       proxy re-install while running; T34 restore dedupes stale DB lines;
@@ -517,7 +521,8 @@ Source files read end to end: `kok-menu.sh` (2,080 lines), `install.sh`,
       DNSTT upstream pre-flight + :53-listening check; T43 DNSTT key
       regeneration re-syncs DT Proxy; T44a/T44b DT Proxy port-free check +
       details only on a live service; T45a/T45b/T45c aborted DNSTT setup
-      restores systemd-resolved (or correctly does not).
+      restores systemd-resolved (or correctly does not); T46 real `ss`
+      layout (no Netid column) — DNSTT SUCCESS, not a false "did not start".
 - [ ] `bash -n` on every shell script; `gofmt`/`go vet`/`go build` on
       wsproxy.go if a Go toolchain exists (none in this sandbox — structural
       review only, stated plainly).
