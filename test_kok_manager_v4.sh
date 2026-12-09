@@ -22,6 +22,7 @@ export STUB_USERS="$TDIR/stubusers" STUB_CALLS="$TDIR/calls.log"
 export STUB_IPTABLES="$TDIR/iptables.state" STUB_SS53="$TDIR/ss53"
 export STUB_ACTIVE="$TDIR/svc_active" STUB_ENABLED="$TDIR/svc_enabled" STUB_UNITS="$TDIR/svc_units" STUB_RESTART_FAIL="$TDIR/svc_restart_fail"
 export STUB_PGREP_PIDS="$TDIR/pgrep_pids"
+export STUB_WHO="$TDIR/who.txt" STUB_IP_ROUTE=""
 : > "$STUB_USERS"; : > "$STUB_CALLS"; : > "$STUB_IPTABLES"
 : > "$STUB_ACTIVE"; : > "$STUB_ENABLED"; : > "$STUB_UNITS"; : > "$STUB_RESTART_FAIL"
 : > "$STUB_PGREP_PIDS"
@@ -144,6 +145,18 @@ cat > "$STUBBIN/ss" <<'EOF'
 if [ -f "$STUB_SS53" ]; then echo "udp UNCONN 0 0 127.0.0.1:53 0.0.0.0:*"; fi
 exit 0
 EOF
+cat > "$STUBBIN/who" <<'EOF'
+#!/bin/bash
+# stub who: print $STUB_WHO if it names an existing file, else nothing
+[ -n "${STUB_WHO:-}" ] && [ -f "$STUB_WHO" ] && cat "$STUB_WHO"
+exit 0
+EOF
+cat > "$STUBBIN/ip" <<'EOF'
+#!/bin/bash
+# stub ip: if $STUB_IP_ROUTE is set, answer `ip route` with it; else real ip
+if [ "${1:-}" = "route" ] && [ -n "${STUB_IP_ROUTE:-}" ]; then printf '%s\n' "$STUB_IP_ROUTE"; exit 0; fi
+exec /usr/sbin/ip "$@"
+EOF
 cat > "$STUBBIN/curl" <<'EOF'
 #!/bin/bash
 # stub curl: logs calls; -o <file> writes a fake installer that logs its run
@@ -195,6 +208,7 @@ sed -n "1,$((MAIN_LINE-1))p" kok-menu.sh > "$TDIR/kok-functions.sh"
 source "$TDIR/kok-functions.sh" 2>/dev/null
 # point all state at the temp dir (functions read these variables dynamically)
 CONF_DIR="$TDIR/conf"; DB="$CONF_DIR/users.db"; BW_STATE="$CONF_DIR/bw.state"; BW_LOCKED="$CONF_DIR/bw.locked"
+BANNER_FILE="$CONF_DIR/banner.txt"; BANNER_LIVE_MARKER="$CONF_DIR/banner.live"
 DB_LOCK="$CONF_DIR/users.db.lock"; BW_LOCK="$CONF_DIR/bw.state.lock"
 DNSTT_DIR="$CONF_DIR/dnstt"; DTP_DIR="$CONF_DIR/dtproxy"
 LOG_FILE="$TDIR/kok-manager.log"
@@ -606,6 +620,80 @@ else
 fi
 rm -rf /etc/falconproxy /usr/local/bin/falconproxy /etc/systemd/system/falconproxy.service
 sed -i '/^falconproxy.service$/d' "$STUB_ACTIVE" "$STUB_ENABLED" 2>/dev/null || true
+
+# ---------- T28: banner_update_live writes the exact 3-line live banner ----------
+# managed users alice+bob already in $DB (T1); mallory is in `who` but NOT
+# managed, so she must be filtered out of the online list.
+printf 'alice|alicepass|1700000000|1900000000|1|premium|0\nbob|bobpass|1700000000|1900000000|1|premium|0\n' >> "$DB"
+printf 'alice pts/0 2026-12-09 09:00 (192.168.1.1)\nbob pts/1 2026-12-09 09:01 (192.168.1.2)\nmallory pts/2 2026-12-09 09:02 (192.168.1.3)\n' > "$STUB_WHO"
+iface28="$(ip route 2>/dev/null | awk '/^default/{print $5; exit}')"
+rx028="$(cat "/sys/class/net/$iface28/statistics/rx_bytes")"
+tx028="$(cat "/sys/class/net/$iface28/statistics/tx_bytes")"
+banner_update_live
+rxe28="$(awk -v r="$rx028" 'BEGIN{printf "%.2f", r/1073741824}')"
+txe28="$(awk -v t="$tx028" 'BEGIN{printf "%.2f", t/1073741824}')"
+tote28="$(awk -v r="$rx028" -v t="$tx028" 'BEGIN{printf "%.2f", (r+t)/1073741824}')"
+l1_28="$(sed -n 1p "$BANNER_FILE")"; l2_28="$(sed -n 2p "$BANNER_FILE")"; l3_28="$(sed -n 3p "$BANNER_FILE")"
+rxg28="$(printf '%s' "$l2_28" | sed -n 's/^Traffic: RX \([0-9.]*\) GB | TX \([0-9.]*\) GB | Total \([0-9.]*\) GB$/\1/p')"
+txg28="$(printf '%s' "$l2_28" | sed -n 's/^Traffic: RX \([0-9.]*\) GB | TX \([0-9.]*\) GB | Total \([0-9.]*\) GB$/\2/p')"
+totg28="$(printf '%s' "$l2_28" | sed -n 's/^Traffic: RX \([0-9.]*\) GB | TX \([0-9.]*\) GB | Total \([0-9.]*\) GB$/\3/p')"
+# counters only grow: banner values must be >= the before-reads (allow +0.01 GB)
+if [ "$l1_28" = "KOK CHANNEL" ] \
+   && [ "$l3_28" = "Online users: 2 (alice, bob)" ] \
+   && [ "$(wc -l < "$BANNER_FILE")" = "3" ] \
+   && [ -n "$rxg28" ] && [ -n "$txg28" ] && [ -n "$totg28" ] \
+   && awk -v rx="$rxg28" -v e="$rxe28" -v tx="$txg28" -v te="$txe28" -v tot="$totg28" -v toe="$tote28" \
+        'BEGIN{exit !(rx+0>=e+0 && rx+0<=e+0.01 && tx+0>=te+0 && tx+0<=te+0.01 && tot+0>=toe+0 && tot+0<=toe+0.01)}'; then
+  ok "T28 banner_update_live: KOK CHANNEL + Traffic RX/TX/Total + Online users: 2 (alice, bob), mallory filtered"
+else
+  notok "T28 banner_update_live (banner: $(tr '\n' ';' < "$BANNER_FILE"), expected RX>=$rxe28 TX>=$txe28 Total>=$tote28)"
+fi
+
+# ---------- T28b: banner_update_live with no readable stats -> Traffic: n/a ----------
+export STUB_IP_ROUTE="default via 10.0.0.1 dev fake0"
+banner_update_live
+if [ "$(sed -n 1p "$BANNER_FILE")" = "KOK CHANNEL" ] \
+   && [ "$(sed -n 2p "$BANNER_FILE")" = "Traffic: n/a" ] \
+   && [ "$(sed -n 3p "$BANNER_FILE")" = "Online users: 2 (alice, bob)" ]; then
+  ok "T28b banner_update_live: unreadable iface stats -> Traffic: n/a, other lines intact"
+else
+  notok "T28b banner_update_live n/a (banner: $(tr '\n' ';' < "$BANNER_FILE"))"
+fi
+export STUB_IP_ROUTE=""
+
+# ---------- T29: ssh_banner option [3] enables the live banner + sets Banner directive ----------
+# Option [3] edits the real /etc/ssh/sshd_config: back it up first, restore after.
+sshd29_pre=0; [ -f /etc/ssh/sshd_config ] && { sshd29_pre=1; cp /etc/ssh/sshd_config "$TDIR/sshd_config.bak"; }
+[ -f /etc/ssh/sshd_config.kokbak ] && cp /etc/ssh/sshd_config.kokbak "$TDIR/sshd_config.kokbak.bak"
+rm -f /etc/cron.d/kok-livebanner "$CONF_DIR/banner.live"
+: > "$STUB_CALLS"
+printf '3\n\n' | ssh_banner > "$TDIR/t29.out" 2> "$TDIR/t29.err"
+if [ -f /etc/cron.d/kok-livebanner ] \
+   && grep -qxF '* * * * * root /usr/local/kok-manager/kok-menu.sh --update-banner >/dev/null 2>&1' /etc/cron.d/kok-livebanner \
+   && [ -f "$CONF_DIR/banner.live" ] \
+   && [ "$(sed -n 1p "$BANNER_FILE")" = "KOK CHANNEL" ] \
+   && [ "$(sed -n 3p "$BANNER_FILE")" = "Online users: 2 (alice, bob)" ] \
+   && grep -q 'Live banner ON' "$TDIR/t29.out" \
+   && grep -q 'BANNER live on' "$LOG_FILE" \
+   && grep -qE "^Banner $BANNER_FILE$" /etc/ssh/sshd_config; then
+  ok "T29 ssh_banner [3]: cron + marker installed, banner generated, Banner directive set"
+else
+  notok "T29 ssh_banner [3] (cron: $([ -f /etc/cron.d/kok-livebanner ] && echo yes || echo no), marker: $([ -f "$CONF_DIR/banner.live" ] && echo yes || echo no), banner-line: $(grep -cE "^Banner $BANNER_FILE$" /etc/ssh/sshd_config 2>/dev/null), out: $(tail -3 "$TDIR/t29.out" | tr '\n' ';'))"
+fi
+rm -f /etc/cron.d/kok-livebanner "$CONF_DIR/banner.live"
+if [ "$sshd29_pre" = "1" ]; then cp "$TDIR/sshd_config.bak" /etc/ssh/sshd_config; else rm -f /etc/ssh/sshd_config; fi
+if [ -f "$TDIR/sshd_config.kokbak.bak" ]; then cp "$TDIR/sshd_config.kokbak.bak" /etc/ssh/sshd_config.kokbak; else rm -f /etc/ssh/sshd_config.kokbak; fi
+
+# ---------- T30: banner_live_off removes marker + cron file, keeps banner file ----------
+touch "$CONF_DIR/banner.live"
+printf '%s\n' "* * * * * root /usr/local/kok-manager/kok-menu.sh --update-banner >/dev/null 2>&1" > /etc/cron.d/kok-livebanner
+banner_live_off
+if [ ! -f "$CONF_DIR/banner.live" ] && [ ! -f /etc/cron.d/kok-livebanner ] && [ -f "$BANNER_FILE" ]; then
+  ok "T30 banner_live_off: marker + cron file removed, banner file kept"
+else
+  notok "T30 banner_live_off (marker: $([ -f "$CONF_DIR/banner.live" ] && echo yes || echo no), cron: $([ -f /etc/cron.d/kok-livebanner ] && echo yes || echo no))"
+fi
+rm -f /etc/cron.d/kok-livebanner "$CONF_DIR/banner.live" "$STUB_WHO"
 
 echo "RESULT: $PASS passed, $FAIL failed"
 echo "============================================================"
