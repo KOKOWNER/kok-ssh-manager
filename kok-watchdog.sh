@@ -58,7 +58,7 @@ RestartSec=5'
 ensure_all() {
     # stunnel4 only when the KOK config exists; nginx only when the KOK
     # proxy config exists; sshd/ssh always (core remote access); x-ui
-    # whenever its unit exists (the unit belongs to the 3x-ui installer).
+    # whenever its unit exists (the unit belongs to the upstream x-ui installer).
     ensure_restart "stunnel4.service" "/etc/stunnel/kok.conf"
     ensure_restart "nginx.service" "/etc/nginx/conf.d/kok-ws-proxy.conf"
     ensure_restart "$(ssh_unit).service" ""
@@ -123,8 +123,9 @@ check_all() {
     check_service "x-ui.service" ""
     # DNSTT port-53 hint: Restart=always cannot help if something else
     # (e.g. systemd-resolved re-enabled) already holds UDP :53 at boot.
+    # ss has no Netid column: $4 is local, $5 peer (see kok-menu.sh).
     if [ -f "$CONF_DIR/dnstt/domain.txt" ] && ! systemctl is-active --quiet dnstt.service 2>/dev/null; then
-        if ss -lun 2>/dev/null | awk '{print $5}' | grep -qE ':53$'; then
+        if ss -lun 2>/dev/null | awk '{print $4; print $5}' | grep -qE ':53$'; then
             log "dnstt is down and UDP :53 is held by another process (systemd-resolved?) - restart alone will not fix it"
         fi
     fi
