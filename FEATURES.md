@@ -240,23 +240,29 @@ Source files read end to end: `kok-menu.sh` (2,080 lines), `install.sh`,
       default 8080, Upgrade headers), `nginx -t`, enable --now + reload,
       watchdog `--ensure-only`. If installed: manage submenu — restart,
       view config, remove KOK config only (nginx package kept), back.
-- [ ] ZiVPN (16/17): install only if `/usr/local/bin/zivpn` missing; amd64/arm64
-      assets from `github.com/zahidbd2/udp-zivpn/releases/download/udp-zivpn_1.4.9/`,
-      sha256-verified per arch. Password prompt (comma-separated, default `zi`).
-      Self-signed cert RSA 4096, 365 days, `CN=zivpn`, `/etc/zivpn/`.
-      Config `/etc/zivpn/config.json` (listen `:5667`, obfs `zivpn`, auth passwords).
-      sysctl rmem/wmem 16777216. Unit `zivpn.service` (WorkingDirectory
-      /etc/zivpn, `Restart=always`, `ZIVPN_LOG_LEVEL=info`,
-      CapabilityBoundingSet/AmbientCapabilities CAP_NET_ADMIN/BIND_SERVICE/RAW,
-      NoNewPrivileges=true). Uninstall removes unit + binary + `/etc/zivpn`.
+- [ ] ZiVPN (16/17): install only if `/usr/local/bin/zivpn` missing; runs the
+      OFFICIAL installer `zi.sh` from `zahidbd2/udp-zivpn` (main) — no checksum,
+      amd64 binary only (other arches refused with a plain message). The
+      installer itself asks for the UDP password(s) (comma-separated, default
+      `zi`), does a full apt upgrade, generates the self-signed cert RSA 4096
+      (`CN=zivpn`, `/etc/zivpn/`), writes config `/etc/zivpn/config.json`
+      (listen `:5667`, obfs `zivpn`, auth passwords), sysctl rmem/wmem
+      16777216, the unit `zivpn.service` (WorkingDirectory /etc/zivpn,
+      `Restart=always`, `ZIVPN_LOG_LEVEL=info`, CapabilityBoundingSet /
+      AmbientCapabilities CAP_NET_ADMIN/BIND_SERVICE/RAW, NoNewPrivileges=true),
+      and adds iptables DNAT 6000:19999 -> 5667 + ufw allow 6000:19999/udp and
+      5667/udp. Already-installed: repairs a missing unit via `zivpn_write_unit`
+      (same unit content) and shows live details. Uninstall runs the official
+      `ziun.sh` first, then our hard-stop verification + leftover cleanup.
 - [ ] X-UI Panel (12/13): install only if no `x-ui.service` and no
-      `/usr/local/x-ui`. Warns it runs the official 3x-ui installer; confirm
-      `[y/N]`. Downloads installer from pinned URL
-      (`raw.githubusercontent.com/MHSanaei/3x-ui/v3.12.0/install.sh`),
-      sha256-verifies it, then runs `bash <installer> v3.12.0` (installer
-      prompts for port/user/password). Afterwards runs watchdog `--ensure-only`
+      `/usr/local/x-ui`. Installs plain x-ui from alireza0 (NOT 3x-ui):
+      warns it runs the official installer for the LATEST version with NO
+      checksum verification (installer downloads with --no-check-certificate);
+      confirm `[y/N]`. Downloads `https://x-ui.alireza0.dev/install.sh` and
+      runs `bash <installer>` with no version arg (installer prompts for
+      port/user/password). Afterwards runs watchdog `--ensure-only`
       for the x-ui Restart drop-in and restarts x-ui if active. Logs.
-      Uninstall: confirm, `disable --now x-ui`, remove unit + `/usr/local/x-ui`
+      Uninstall: confirm, hard-stop verification, remove unit + `/usr/local/x-ui`
       + `/etc/x-ui`.
 - [ ] Protocol manager menu numbering kept exactly: 1-13, 16, 17, 0 (16/17 for
       ZiVPN, 12/13 for X-UI — historical numbering preserved).
@@ -421,18 +427,13 @@ Source files read end to end: `kok-menu.sh` (2,080 lines), `install.sh`,
 - [ ] badvpn tag `1.999.130`, commit `752c6b492bc6866e8af8313a6e348d5e0370fe1f`.
 - [ ] udp-custom commit `c76058cd37c1516b1c869e8ef45cdc952441b962`,
       amd64 sha256 `2a1b5584c7947feb5a02e847e09795751024f63ce7137a353c2b9c2a4282d636`.
-- [ ] ZiVPN tag `udp-zivpn_1.4.9` (repo `zahidbd2/udp-zivpn`):
-      amd64 `df6658c195882ff2f6cefb44050e8cb2c238ceb2b6e3fbefb931698f4f0519cb`,
-      arm64 `1bc3f0a46db2b4a4771dd08e68e2134c55d7c48874334ed7bba512d983bfa83a`.
-- [ ] X-UI `v3.12.0`: installer URL
-      `https://raw.githubusercontent.com/MHSanaei/3x-ui/v3.12.0/install.sh`,
-      installer sha256 `74e7a67841e0390ca98bbcb91c1a931c2824eea0c8c4314214cdf8fafb787ec1`.
-      Tarball hashes (recorded, installer verifies): amd64
-      `1ec662ba9339c97e827e8f6ddf6f3487421203dc95151bb587f68399416bafd2`,
-      arm64 `0c86dbb958849a92f0c80203267b74055cb1783066fba5570784ab30b82d10c3`,
-      386 `fa72e099d90cff70c4b4cd33b84b532341f5b6e3a8b6c620e985957fac574195`,
-      armv5 `50111b11f222fdbe814a0b710e89b7091ce193cd88191ef444f13952469b01c3`,
-      armv6 `1be1de9e57bc143547a74e59a88fa34ebd794ab5d08c1ad0f87d2cf2b51bd851`.
+- [ ] ZiVPN: official `zi.sh` / `ziun.sh` (repo `zahidbd2/udp-zivpn`, main) —
+      no checksum, amd64 binary only. `zivpn_write_unit()` content matches
+      the unit `zi.sh` writes (verified 2026-12-09).
+- [ ] X-UI: plain x-ui from alireza0, latest — installer URL
+      `https://x-ui.alireza0.dev/install.sh`, run with no version arg, NO
+      checksum verification (installer downloads with --no-check-certificate).
+      User's explicit choice (2026-12-09); NOT 3x-ui.
 - [ ] dnstt-server + falconproxy: user's own tools-v1 release
       `https://github.com/KOKOWNER/kok-ssh-manager/releases/download/tools-v1`
       (dnstt binary verified by functional smoke test — no published checksum).
