@@ -107,17 +107,23 @@ uninstall တုန်း အကောင့် မဖျက်ခဲ့ရင�
 
 ## Pinned upstream versions
 
-Internet ကနေ ဆွဲတဲ့ binary/installer တိုင်း fixed version + checksum နဲ့
-စစ်ပြီးမှ သုံးတယ် (`kok-menu.sh` အပေါ်ပိုင်းက constants တွေ ကြည့်):
-- **X-UI:** 3x-ui `v3.12.0` — installer sha256 စစ်ပြီး run တယ်၊
-  installer ကိုယ်တိုင်လည်း release tarball checksum စစ်တယ်။
+Internet ကနေ ဆွဲတဲ့ binary/installer အများစု fixed version + checksum နဲ့
+စစ်ပြီးမှ သုံးတယ် (`kok-menu.sh` အပေါ်ပိုင်းက constants တွေ ကြည့်) —
+ခြွင်းချက်က ၂ ခု ရှိတယ် (မင်း ကိုယ်တိုင် ရွေးထားတာ): X-UI က alireza0 latest
+(checksum မစစ်ဘူး) နဲ့ ZiVPN က official zi.sh (checksum မစစ်ဘူး, amd64 ပဲ):
+- **X-UI:** plain x-ui, alireza0 latest — `https://x-ui.alireza0.dev/install.sh`
+  ကို checksum မစစ်ဘဲ run တယ် (installer က --no-check-certificate နဲ့ ဆွဲတယ်)။
+  3x-ui မဟုတ်ဘူး။
 - **badvpn:** tag `1.999.130` (commit `752c6b49…`) — checkout ပြီးရင်
   commit id ပြန်စစ်တယ်၊ build ပြီးတဲ့ commit ကို
   `/etc/kok-manager/badvpn.commit` မှာ မှတ်တယ်။
   `BADVPN_COMMIT_OVERRIDE=<sha>` နဲ့ တခြား commit build လို့ရတယ်။
 - **udp-custom:** commit `c76058cd…` + sha256 စစ်။ amd64 ပဲ ရတယ် —
   arm64 binary upstream မှာ မရှိလို့ cleanly ငြင်းတယ်။
-- **ZiVPN:** `udp-zivpn_1.4.9` + sha256 စစ် (amd64/arm64)။
+- **ZiVPN:** official `zi.sh` / `ziun.sh` (`zahidbd2/udp-zivpn`) — checksum
+  မစစ်ဘူး။ amd64 binary ပဲ ရတယ် — တခြား arch ဆို cleanly ငြင်းတယ်။
+  installer ကိုယ်တိုင် password မေးတယ်, apt upgrade အပြည့် လုပ်တယ်,
+  DNAT 6000:19999 -> 5667 + ufw rule တွေ ထည့်တယ်။
 - **dnstt source fallback:** Mygod/dnstt commit `17aa1fed…` — prebuilt
   binary (tools-v1 mirror) က checksum မရှိလို့ `-gen-key` smoke test နဲ့
   စစ်တယ်။
