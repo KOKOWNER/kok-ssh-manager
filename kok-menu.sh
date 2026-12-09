@@ -53,10 +53,10 @@ KOK_RAW="https://raw.githubusercontent.com/KOKOWNER/kok-ssh-manager/main"
 R='\033[1;31m'; G='\033[1;32m'; Y='\033[1;33m'; B='\033[1;34m'
 M='\033[1;35m'; C='\033[1;36m'; W='\033[1;37m'; N='\033[0m'
 
-# Menu theme (picked by the user 2026-12-09): red + dark blue.
-TH_USER='\033[38;5;196m'   # USER MANAGEMENT labels/bars (bright red)
-TH_VPN="$B"                 # VPN & PROTOCOLS labels/bars (dark blue)
-TH_SYS='\033[38;5;39m'     # SYSTEM SETTINGS labels/bars (sky blue)
+# Menu theme (picked by the user 2026-12-09, changed to pink+blue 2026-12-09 23:29): hot pink + royal blue + violet.
+TH_USER='\033[38;5;198m'   # USER MANAGEMENT labels/bars (hot pink)
+TH_VPN='\033[38;5;27m'    # VPN & PROTOCOLS labels/bars (royal blue)
+TH_SYS='\033[38;5;141m'    # SYSTEM SETTINGS labels/bars (violet)
 
 mkdir -p "$CONF_DIR"
 touch "$DB" 2>/dev/null
