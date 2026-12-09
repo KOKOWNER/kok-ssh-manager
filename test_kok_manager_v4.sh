@@ -82,8 +82,9 @@ cat > "$STUBBIN/pgrep" <<'EOF'
 u=""
 prev=""
 for a in "$@"; do [ "$prev" = "-u" ] && u="$a"; prev="$a"; done
-awk -v u="$u" '$1==u{for(i=2;i<=NF;i++) print $i}' "$STUB_PGREP_PIDS" 2>/dev/null
-exit 0
+n="$(awk -v u="$u" '$1==u{for(i=2;i<=NF;i++) print $i}' "$STUB_PGREP_PIDS" 2>/dev/null)"
+[ -n "$n" ] && { printf '%s\n' "$n"; exit 0; }
+exit 1
 EOF
 cat > "$STUBBIN/kill" <<'EOF'
 #!/bin/bash
@@ -136,6 +137,47 @@ cat > "$STUBBIN/ss" <<'EOF'
 # stub ss: if $STUB_SS53 exists, pretend UDP :53 is held by another process
 if [ -f "$STUB_SS53" ]; then echo "udp UNCONN 0 0 127.0.0.1:53 0.0.0.0:*"; fi
 exit 0
+EOF
+cat > "$STUBBIN/curl" <<'EOF'
+#!/bin/bash
+# stub curl: logs calls; -o <file> writes a fake installer that logs its run
+# and simulates the upstream installer's observable effects (zi.sh/ziun.sh).
+# Plain https://ifconfig.me prints a fixed IP (pub_ip).
+echo "curl $*" >> "$STUB_CALLS"
+out=""; url=""; prev=""
+for a in "$@"; do
+  [ "$prev" = "-o" ] && out="$a"
+  case "$a" in http*) url="$a" ;; esac
+  prev="$a"
+done
+if [ -n "$out" ]; then
+  {
+    echo '#!/bin/bash'
+    echo "echo \"fake-installer-ran url=$url args: \$*\" >> \"\$STUB_CALLS\""
+    case "$url" in
+      *udp-zivpn/main/zi.sh*)
+        echo 'mkdir -p /etc/zivpn'
+        echo 'printf "%s\n" "{\"listen\": \":5667\", \"auth\": {\"mode\": \"passwords\", \"config\": [\"zi\"]}}" > /etc/zivpn/config.json'
+        echo 'grep -qx "zivpn.service" "$STUB_ACTIVE" 2>/dev/null || echo "zivpn.service" >> "$STUB_ACTIVE"'
+        ;;
+      *udp-zivpn/main/uninstall.sh*)
+        echo 'rm -rf /etc/zivpn'
+        echo 'grep -vx "zivpn.service" "$STUB_ACTIVE" 2>/dev/null > "$STUB_ACTIVE.tmp" && mv "$STUB_ACTIVE.tmp" "$STUB_ACTIVE"'
+        echo 'grep -vx "zivpn.service" "$STUB_ENABLED" 2>/dev/null > "$STUB_ENABLED.tmp" && mv "$STUB_ENABLED.tmp" "$STUB_ENABLED"'
+        ;;
+    esac
+  } > "$out"
+fi
+case "$url" in
+  *ifconfig.me*) echo "203.0.113.7" ;;
+esac
+exit 0
+EOF
+cat > "$STUBBIN/uname" <<'EOF'
+#!/bin/bash
+# stub uname: STUB_UNAME_M overrides `uname -m` for arch-guard tests
+if [ "${1:-}" = "-m" ] && [ -n "${STUB_UNAME_M:-}" ]; then echo "$STUB_UNAME_M"; exit 0; fi
+exec /usr/bin/uname "$@"
 EOF
 chmod +x "$STUBBIN"/*
 export PATH="$STUBBIN:$PATH"
@@ -479,6 +521,66 @@ if grep -q 'Create New User' "$TDIR/t23.plain" && grep -q 'Protocol Manager' "$T
 else
   notok "T23 print_main_menu (plain: $(grep -c . "$TDIR/t23.plain") lines)"
 fi
+
+# ---------- T24: xui_install runs the alireza0 installer, no version arg ----------
+# T6 left x-ui.service in the stub unit lists; clear it so the panel counts
+# as not installed for this test.
+sed -i '/^x-ui.service$/d' "$STUB_UNITS" "$STUB_ACTIVE" "$STUB_ENABLED" 2>/dev/null || true
+: > "$STUB_CALLS"
+printf 'y\n\n' | xui_install > "$TDIR/t24.out" 2> "$TDIR/t24.err"
+if grep -q 'curl -fsSL --max-time 120 https://x-ui.alireza0.dev/install.sh' "$STUB_CALLS" \
+   && grep -q 'fake-installer-ran url=https://x-ui.alireza0.dev/install.sh args: $' "$STUB_CALLS" \
+   && grep -q 'NOT 3x-ui' "$TDIR/t24.out" \
+   && ! grep -q 'MHSanaei\|v3.12.0' "$TDIR/t24.out" \
+   && grep -q 'XUI install attempted (alireza0 latest)' "$LOG_FILE"; then
+  ok "T24 xui_install: downloads alireza0 installer, runs it with no version arg"
+else
+  notok "T24 xui_install (calls: $(cat "$STUB_CALLS" | tr '\n' ';'), out: $(tail -3 "$TDIR/t24.out" | tr '\n' ';'))"
+fi
+
+# ---------- T25: zivpn_install - arm64 refusal, amd64 official zi.sh ----------
+rm -rf /etc/zivpn
+: > "$STUB_CALLS"
+export STUB_UNAME_M=aarch64
+printf '\n' | zivpn_install > "$TDIR/t25a.out" 2> "$TDIR/t25a.err"
+unset STUB_UNAME_M
+if grep -q 'amd64 binary only' "$TDIR/t25a.out" && ! grep -q 'zi.sh' "$STUB_CALLS"; then
+  ok "T25a zivpn_install: refuses on arm64, never downloads zi.sh"
+else
+  notok "T25a zivpn_install arm64 (out: $(tail -2 "$TDIR/t25a.out" | tr '\n' ';'), calls: $(cat "$STUB_CALLS" | tr '\n' ';'))"
+fi
+: > "$STUB_CALLS"
+rm -rf /etc/zivpn; sed -i '/^zivpn.service$/d' "$STUB_ACTIVE" 2>/dev/null || true
+printf '\n' | zivpn_install > "$TDIR/t25b.out" 2> "$TDIR/t25b.err"
+if grep -q 'curl -fsSL --max-time 120 https://raw.githubusercontent.com/zahidbd2/udp-zivpn/main/zi.sh' "$STUB_CALLS" \
+   && grep -q 'fake-installer-ran url=https://raw.githubusercontent.com/zahidbd2/udp-zivpn/main/zi.sh args: $' "$STUB_CALLS" \
+   && grep -q 'SUCCESS: ZiVPN is active' "$TDIR/t25b.out" \
+   && grep -q '203.0.113.7' "$TDIR/t25b.out" \
+   && grep -q '"config": \["zi"\]' "$TDIR/t25b.out" \
+   && grep -q 'ZIVPN install' "$LOG_FILE"; then
+  ok "T25b zivpn_install: amd64 runs official zi.sh, service active, live details shown"
+else
+  notok "T25b zivpn_install amd64 (out: $(tail -5 "$TDIR/t25b.out" | tr '\n' ';'), calls: $(cat "$STUB_CALLS" | tr '\n' ';'))"
+fi
+rm -rf /etc/zivpn
+
+# ---------- T26: zivpn_uninstall runs official ziun.sh, hard-stop verifies gone ----------
+rm -rf /etc/zivpn; mkdir -p /etc/zivpn
+printf '{"listen": ":5667"}' > /etc/zivpn/config.json
+sed -i '/^zivpn.service$/d' "$STUB_ACTIVE" "$STUB_ENABLED" 2>/dev/null || true
+echo "zivpn.service" >> "$STUB_ACTIVE"; echo "zivpn.service" >> "$STUB_ENABLED"
+: > "$STUB_CALLS"
+printf '\n' | zivpn_uninstall > "$TDIR/t26.out" 2> "$TDIR/t26.err"
+if grep -q 'curl -fsSL --max-time 120 https://raw.githubusercontent.com/zahidbd2/udp-zivpn/main/uninstall.sh' "$STUB_CALLS" \
+   && grep -q 'fake-installer-ran url=https://raw.githubusercontent.com/zahidbd2/udp-zivpn/main/uninstall.sh args: $' "$STUB_CALLS" \
+   && grep -q 'ZiVPN removed\.' "$TDIR/t26.out" \
+   && [ ! -d /etc/zivpn ] \
+   && ! grep -qx "zivpn.service" "$STUB_ACTIVE"; then
+  ok "T26 zivpn_uninstall: official ziun.sh ran, hard-stop verified process gone"
+else
+  notok "T26 zivpn_uninstall (out: $(tail -3 "$TDIR/t26.out" | tr '\n' ';'), calls: $(cat "$STUB_CALLS" | tr '\n' ';'), active: $(cat "$STUB_ACTIVE" | tr '\n' ';'))"
+fi
+rm -rf /etc/zivpn
 
 echo
 echo "============================================================"
