@@ -20,6 +20,8 @@ notok() { FAIL=$((FAIL+1)); echo "FAIL: $1"; }
 STUBBIN="$TDIR/stubbin"; mkdir -p "$STUBBIN"
 export STUB_USERS="$TDIR/stubusers" STUB_CALLS="$TDIR/calls.log"
 export STUB_IPTABLES="$TDIR/iptables.state" STUB_SS53="$TDIR/ss53"
+export STUB_SS22="$TDIR/ss22" STUB_SS8787="$TDIR/ss8787" STUB_SS53OFF="$TDIR/ss53off"
+export STUB_SSXUIOFF="$TDIR/ssxuioff" STUB_SSUDP="$TDIR/ssudp" STUB_DTPORT=""
 export STUB_ACTIVE="$TDIR/svc_active" STUB_ENABLED="$TDIR/svc_enabled" STUB_UNITS="$TDIR/svc_units" STUB_RESTART_FAIL="$TDIR/svc_restart_fail"
 export STUB_PGREP_PIDS="$TDIR/pgrep_pids"
 export STUB_WHO="$TDIR/who.txt" STUB_IP_ROUTE=""
@@ -143,6 +145,20 @@ cat > "$STUBBIN/ss" <<'EOF'
 #!/bin/bash
 # stub ss: if $STUB_SS53 exists, pretend UDP :53 is held by another process
 if [ -f "$STUB_SS53" ]; then echo "udp UNCONN 0 0 127.0.0.1:53 0.0.0.0:*"; fi
+# if falconproxy is (stub-)active, pretend it holds TCP :80
+if grep -qx "falconproxy.service" "$STUB_ACTIVE" 2>/dev/null; then echo "tcp LISTEN 0 4096 *:80 *:* users:((\"falconproxy\",pid=123,fd=3))"; fi
+# if dnstt is (stub-)active, pretend it listens on UDP :53 (unless suppressed:
+# STUB_SS53OFF simulates a crash loop - active but nothing listening)
+if grep -qx "dnstt.service" "$STUB_ACTIVE" 2>/dev/null && [ ! -f "$STUB_SS53OFF" ]; then echo "udp UNCONN 0 0 *:53 *:* users:((\"dnstt-server\",pid=456,fd=3))"; fi
+# SSH (22) / V2Ray (8787) listeners, controlled by flag files
+if [ -f "$STUB_SS22" ]; then echo "tcp LISTEN 0 4096 *:22 *:* users:((\"sshd\",pid=111,fd=3))"; fi
+if [ -f "$STUB_SS8787" ]; then echo "tcp LISTEN 0 4096 *:8787 *:* users:((\"xray\",pid=222,fd=3))"; fi
+# x-ui panel listener, when the x-ui process is (stub-)active (unless suppressed)
+if grep -qx "x-ui" "$STUB_ACTIVE" 2>/dev/null && [ ! -f "$STUB_SSXUIOFF" ]; then echo "tcp LISTEN 0 4096 *:2053 *:* users:((\"x-ui\",pid=999,fd=3))"; fi
+# DT Proxy listener on its configured port, when active
+if grep -qx "kok-dtproxy.service" "$STUB_ACTIVE" 2>/dev/null && [ -n "${STUB_DTPORT:-}" ]; then echo "udp UNCONN 0 0 *:$STUB_DTPORT *:* users:((\"dnstt-server\",pid=789,fd=3))"; fi
+# arbitrary extra ss lines from a test (one per line)
+if [ -s "$STUB_SSUDP" ]; then cat "$STUB_SSUDP"; fi
 exit 0
 EOF
 cat > "$STUBBIN/who" <<'EOF'
@@ -348,6 +364,7 @@ else
   notok "T6c watchdog port-53 hint (log: $(cat "$TDIR/w.log" 2>/dev/null | tr '\n' ';'))"
 fi
 rm -f "$STUB_SS53"
+: > "$STUB_RESTART_FAIL"
 
 # ---------- T7: wsproxy.go structural checks (no Go toolchain in sandbox) ----------
 if grep -q 'const maxFrameSize = 1 << 20' wsproxy.go \
@@ -694,6 +711,386 @@ else
   notok "T30 banner_live_off (marker: $([ -f "$CONF_DIR/banner.live" ] && echo yes || echo no), cron: $([ -f /etc/cron.d/kok-livebanner ] && echo yes || echo no))"
 fi
 rm -f /etc/cron.d/kok-livebanner "$CONF_DIR/banner.live" "$STUB_WHO"
+
+
+# ---------- T31: dtproxy_setup enables the service (survives reboot) ----------
+rm -rf "$DTP_DIR"
+mkdir -p "$DNSTT_DIR"
+printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' > "$DNSTT_DIR/server.key"
+sed -i '/^kok-dtproxy.service$/d' "$STUB_ACTIVE" "$STUB_ENABLED" 2>/dev/null || true
+: > "$STUB_CALLS"
+export STUB_DTPORT=5500
+printf 'dt.example.com\n\n' | dtproxy_setup > "$TDIR/t31.out" 2> "$TDIR/t31.err"
+if grep -qx 'kok-dtproxy.service' "$STUB_ENABLED" \
+   && grep -qx 'kok-dtproxy.service' "$STUB_ACTIVE" \
+   && [ "$(cat "$DTP_DIR/domain.txt" 2>/dev/null)" = "dt.example.com" ] \
+   && [ "$(cat "$DTP_DIR/port.txt" 2>/dev/null)" = "5500" ] \
+   && grep -q 'DTPROXY setup domain=dt.example.com port=5500' "$LOG_FILE"; then
+  ok "T31 dtproxy_setup: service enabled (survives reboot) + active + config saved"
+else
+  notok "T31 dtproxy_setup (enabled: $(grep -c '^kok-dtproxy.service$' "$STUB_ENABLED"), active: $(grep -c '^kok-dtproxy.service$' "$STUB_ACTIVE"), out: $(tail -3 "$TDIR/t31.out" | tr '\n' ';'))"
+fi
+rm -f /etc/systemd/system/kok-dtproxy.service
+export STUB_DTPORT=""
+sed -i '/^kok-dtproxy.service$/d' "$STUB_ACTIVE" "$STUB_ENABLED" 2>/dev/null || true
+
+# ---------- T32: dnstt_setup abort leaves a running DNSTT running ----------
+sed -i '/^dnstt.service$/d' "$STUB_ENABLED" "$STUB_ACTIVE" 2>/dev/null || true
+printf 'dnstt.service\n' >> "$STUB_ENABLED"
+printf 'dnstt.service\n' >> "$STUB_ACTIVE"
+rm -f "$STUB_SS53"
+touch "$STUB_SS8787"
+printf '\n\nbad domain!!!\n' | dnstt_setup "" > "$TDIR/t32.out" 2> "$TDIR/t32.err"
+if grep -qx 'dnstt.service' "$STUB_ACTIVE" \
+   && grep -qx 'dnstt.service' "$STUB_ENABLED" \
+   && grep -q 'Invalid parent domain' "$TDIR/t32.out"; then
+  ok "T32 dnstt_setup abort (bad domain): previously-running DNSTT still active + enabled"
+else
+  notok "T32 dnstt_setup abort (active: $(grep -c '^dnstt.service$' "$STUB_ACTIVE"), out: $(tail -2 "$TDIR/t32.out" | tr '\n' ';'))"
+fi
+# T32b: port 53 held by another process still aborts - and still leaves DNSTT running
+touch "$STUB_SS53"
+printf '\n' | dnstt_setup > "$TDIR/t32b.out" 2> "$TDIR/t32b.err"
+if grep -qx 'dnstt.service' "$STUB_ACTIVE" \
+   && grep -q 'Port 53 (UDP) is still in use' "$TDIR/t32b.out"; then
+  ok "T32b dnstt_setup abort (port 53 held): refuses, previously-running DNSTT still active"
+else
+  notok "T32b dnstt_setup port-held (active: $(grep -c '^dnstt.service$' "$STUB_ACTIVE"), out: $(tail -2 "$TDIR/t32b.out" | tr '\n' ';'))"
+fi
+rm -f "$STUB_SS53" "$STUB_SS8787"
+sed -i '/^dnstt.service$/d' "$STUB_ENABLED" "$STUB_ACTIVE" 2>/dev/null || true
+
+# ---------- T33: wsproxy_install re-installs while the proxy is running ----------
+rm -rf /etc/falconproxy /usr/local/bin/falconproxy /etc/systemd/system/falconproxy.service
+sed -i '/^falconproxy.service$/d' "$STUB_ACTIVE" "$STUB_ENABLED" 2>/dev/null || true
+printf 'falconproxy.service\n' >> "$STUB_ACTIVE"
+printf 'falconproxy.service\n' >> "$STUB_ENABLED"
+: > "$STUB_CALLS"
+printf '\n\n' | wsproxy_install > "$TDIR/t33.out" 2> "$TDIR/t33.err"
+if [ "$(cat /etc/falconproxy/profile 2>/dev/null)" = "v0" ] \
+   && [ "$(cat /etc/falconproxy/ports 2>/dev/null)" = "80" ] \
+   && grep -q 'SUCCESS: Websockets Proxy v0-WebSockets is installed and active' "$TDIR/t33.out" \
+   && grep -qx 'falconproxy.service' "$STUB_ACTIVE"; then
+  ok "T33 wsproxy_install: re-install while running stops the old proxy, installs v0/:80, active"
+else
+  notok "T33 wsproxy_install reinstall (profile: $(cat /etc/falconproxy/profile 2>/dev/null), out: $(tail -3 "$TDIR/t33.out" | tr '\n' ';'))"
+fi
+rm -rf /etc/falconproxy /usr/local/bin/falconproxy /etc/systemd/system/falconproxy.service
+sed -i '/^falconproxy.service$/d' "$STUB_ACTIVE" "$STUB_ENABLED" 2>/dev/null || true
+
+# ---------- T34: restore_accounts does not duplicate a stale DB line ----------
+BK34="$TDIR/bk34"; mkdir -p "$BK34/etc/kok-manager"
+printf 'ghost|ghostpass|1700000000|1900000000|1|premium|0\n' > "$BK34/etc/kok-manager/users.db"
+tar -czf "$TDIR/backup34.tar.gz" -C "$BK34" etc/kok-manager/users.db
+printf 'ghost|oldpass|1700000000|1800000000|1|premium|0\n' >> "$DB"
+sed -i '/^ghost$/d' "$STUB_USERS" 2>/dev/null || true
+printf '%s\n' "$TDIR/backup34.tar.gz" | restore_accounts > "$TDIR/t34.out" 2> "$TDIR/t34.err"
+if [ "$(grep -c '^ghost|' "$DB")" = "1" ] \
+   && grep -q '^ghost|ghostpass|1700000000|1900000000|1|premium|0$' "$DB"; then
+  ok "T34 restore_accounts: stale line replaced, exactly one line for the restored user"
+else
+  notok "T34 restore dup (ghost lines: $(grep -c '^ghost|' "$DB"), out: $(tail -2 "$TDIR/t34.out" | tr '\n' ';'))"
+fi
+sed -i '/^ghost$/d' "$STUB_USERS" 2>/dev/null || true
+
+# ---------- T35: restore_accounts enables DNSTT/DT Proxy services with the keys ----------
+BK35="$TDIR/bk35"; mkdir -p "$BK35/etc/kok-manager/dnstt" "$BK35/etc/kok-manager/dtproxy"
+printf 'iris|irispass|1700000000|1900000000|1|premium|0\n' > "$BK35/etc/kok-manager/users.db"
+printf 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee' > "$BK35/etc/kok-manager/dnstt/server.key"
+printf 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff' > "$BK35/etc/kok-manager/dnstt/server.pub"
+printf 'gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg' > "$BK35/etc/kok-manager/dtproxy/server.key"
+printf 'hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh' > "$BK35/etc/kok-manager/dtproxy/server.pub"
+tar -czf "$TDIR/backup35.tar.gz" -C "$BK35" etc/kok-manager/users.db etc/kok-manager/dnstt etc/kok-manager/dtproxy
+sed -i '/^dnstt.service$/d' "$STUB_ENABLED" "$STUB_ACTIVE" 2>/dev/null || true
+sed -i '/^kok-dtproxy.service$/d' "$STUB_ENABLED" "$STUB_ACTIVE" 2>/dev/null || true
+rm -rf "$DNSTT_DIR" "$DTP_DIR"
+printf '%s\ny\n\n' "$TDIR/backup35.tar.gz" | restore_accounts > "$TDIR/t35.out" 2> "$TDIR/t35.err"
+if grep -qx 'dnstt.service' "$STUB_ENABLED" \
+   && grep -qx 'dnstt.service' "$STUB_ACTIVE" \
+   && grep -qx 'kok-dtproxy.service' "$STUB_ENABLED" \
+   && grep -qx 'kok-dtproxy.service' "$STUB_ACTIVE" \
+   && grep -q 'Keys restored:DNSTT DT Proxy' "$TDIR/t35.out"; then
+  ok "T35 restore_accounts: DNSTT + DT Proxy keys restored AND services enabled + active"
+else
+  notok "T35 restore enable (dnstt enabled: $(grep -c '^dnstt.service$' "$STUB_ENABLED") active: $(grep -c '^dnstt.service$' "$STUB_ACTIVE"), dtproxy enabled: $(grep -c '^kok-dtproxy.service$' "$STUB_ENABLED") active: $(grep -c '^kok-dtproxy.service$' "$STUB_ACTIVE"), out: $(tail -2 "$TDIR/t35.out" | tr '\n' ';'))"
+fi
+sed -i '/^dnstt.service$/d' "$STUB_ENABLED" "$STUB_ACTIVE" 2>/dev/null || true
+sed -i '/^kok-dtproxy.service$/d' "$STUB_ENABLED" "$STUB_ACTIVE" 2>/dev/null || true
+
+# ---------- T36: protocol menu option 7 opens the DNSTT submenu ----------
+printf '7\n0\n0\n' | protocol_manager > "$TDIR/t36.out" 2> "$TDIR/t36.err"
+if grep -q 'Setup / Re-setup DNSTT' "$TDIR/t36.out" \
+   && grep -q 'Restart DNSTT' "$TDIR/t36.out"; then
+  ok "T36 protocol menu [7]: opens the DNSTT submenu (setup/details/restart/remove reachable)"
+else
+  notok "T36 protocol [7] submenu (out: $(tail -5 "$TDIR/t36.out" | tr '\n' ';'))"
+fi
+
+# ---------- T37: badvpn_install repairs a missing unit when the binary exists ----------
+rm -f /etc/systemd/system/badvpn-udpgw.service /usr/local/bin/badvpn-udpgw
+printf '#!/bin/bash\nexit 0\n' > /usr/local/bin/badvpn-udpgw; chmod +x /usr/local/bin/badvpn-udpgw
+sed -i '/^badvpn-udpgw.service$/d' "$STUB_ACTIVE" "$STUB_ENABLED" 2>/dev/null || true
+printf '\n' | badvpn_install > "$TDIR/t37.out" 2> "$TDIR/t37.err"
+if [ -f /etc/systemd/system/badvpn-udpgw.service ] \
+   && grep -qx 'badvpn-udpgw.service' "$STUB_ENABLED" \
+   && grep -qx 'badvpn-udpgw.service' "$STUB_ACTIVE" \
+   && grep -q 'badvpn-udpgw is running' "$TDIR/t37.out"; then
+  ok "T37 badvpn_install: binary present + unit missing -> unit repaired, enabled, running"
+else
+  notok "T37 badvpn repair (unit: $([ -f /etc/systemd/system/badvpn-udpgw.service ] && echo yes || echo no), out: $(tail -3 "$TDIR/t37.out" | tr '\n' ';'))"
+fi
+rm -f /etc/systemd/system/badvpn-udpgw.service /usr/local/bin/badvpn-udpgw
+sed -i '/^badvpn-udpgw.service$/d' "$STUB_ACTIVE" "$STUB_ENABLED" 2>/dev/null || true
+
+# ---------- T38: udpcustom_install repairs a missing unit when the binary exists ----------
+rm -rf /root/udp /etc/systemd/system/udp-custom.service
+mkdir -p /root/udp
+printf '#!/bin/bash\nexit 0\n' > /root/udp/udp-custom; chmod +x /root/udp/udp-custom
+sed -i '/^udp-custom.service$/d' "$STUB_ACTIVE" "$STUB_ENABLED" 2>/dev/null || true
+printf '\n' | udpcustom_install > "$TDIR/t38.out" 2> "$TDIR/t38.err"
+if [ -f /etc/systemd/system/udp-custom.service ] \
+   && [ -f /root/udp/config.json ] \
+   && grep -qx 'udp-custom.service' "$STUB_ENABLED" \
+   && grep -qx 'udp-custom.service' "$STUB_ACTIVE" \
+   && grep -q 'udp-custom is running' "$TDIR/t38.out"; then
+  ok "T38 udpcustom_install: binary present + unit missing -> unit + config repaired, enabled, running"
+else
+  notok "T38 udpcustom repair (unit: $([ -f /etc/systemd/system/udp-custom.service ] && echo yes || echo no), out: $(tail -3 "$TDIR/t38.out" | tr '\n' ';'))"
+fi
+rm -rf /root/udp /etc/systemd/system/udp-custom.service
+sed -i '/^udp-custom.service$/d' "$STUB_ACTIVE" "$STUB_ENABLED" 2>/dev/null || true
+
+# ---------- T39: xui_install reports honestly whether the panel started ----------
+sed -i '/^x-ui.service$/d' "$STUB_UNITS" "$STUB_ACTIVE" "$STUB_ENABLED" 2>/dev/null || true
+sed -i '/^x-ui$/d' "$STUB_ACTIVE" 2>/dev/null || true
+: > "$STUB_CALLS"
+printf 'y\n\n' | xui_install > "$TDIR/t39.out" 2> "$TDIR/t39.err"
+if grep -q 'X-UI Panel did not start' "$TDIR/t39.out"; then
+  ok "T39a xui_install: installer ran but panel not active -> honest failure, not false success"
+else
+  notok "T39a xui_install failure path (out: $(tail -3 "$TDIR/t39.out" | tr '\n' ';'))"
+fi
+# positive branch: panel active after the installer
+sed -i '/^x-ui.service$/d' "$STUB_UNITS" 2>/dev/null || true
+printf 'x-ui\n' >> "$STUB_ACTIVE"
+: > "$STUB_CALLS"
+printf 'y\n\n' | xui_install > "$TDIR/t39b.out" 2> "$TDIR/t39b.err"
+if grep -q 'SUCCESS: X-UI Panel is active' "$TDIR/t39b.out"; then
+  ok "T39b xui_install: panel active after install -> SUCCESS reported"
+else
+  notok "T39b xui_install success path (out: $(tail -3 "$TDIR/t39b.out" | tr '\n' ';'))"
+fi
+sed -i '/^x-ui$/d' "$STUB_ACTIVE" 2>/dev/null || true
+
+# ---------- T40: nginx install reports SUCCESS only when the service is active ----------
+mkdir -p /etc/nginx/conf.d
+# negative branch: installer runs, config valid, but nginx never becomes active
+rm -f "$STUBBIN/nginx"; sed -i '/^nginx.service$/d' "$STUB_ACTIVE" 2>/dev/null || true
+( apt_install() { mkdir -p "$STUBBIN"; printf '#!/bin/bash\nexit 0\n' > "$STUBBIN/nginx"; chmod +x "$STUBBIN/nginx"; return 0; }
+  printf '\n' | nginx_install_manage > "$TDIR/t40a.out" 2> "$TDIR/t40.err" )
+if grep -q 'Nginx config is valid but the service did not start' "$TDIR/t40a.out"; then
+  ok "T40a nginx_install: config OK but service not active -> honest failure, not false SUCCESS"
+else
+  notok "T40a nginx_install failure path (out: $(tail -3 "$TDIR/t40a.out" | tr '\n' ';'))"
+fi
+# positive branch: nginx active after the installer
+rm -f "$STUBBIN/nginx"; printf 'nginx.service\n' >> "$STUB_ACTIVE"
+( apt_install() { mkdir -p "$STUBBIN"; printf '#!/bin/bash\nexit 0\n' > "$STUBBIN/nginx"; chmod +x "$STUBBIN/nginx"; return 0; }
+  printf '\n' | nginx_install_manage > "$TDIR/t40b.out" 2> "$TDIR/t40.err" )
+if grep -q 'SUCCESS: Nginx Proxy is active on 80/443' "$TDIR/t40b.out"; then
+  ok "T40b nginx_install: service active after install -> SUCCESS reported"
+else
+  notok "T40b nginx_install success path (out: $(tail -3 "$TDIR/t40b.out" | tr '\n' ';'))"
+fi
+rm -f "$STUBBIN/nginx" /etc/nginx/conf.d/kok-ws-proxy.conf /etc/nginx/kok.crt /etc/nginx/kok.key
+sed -i '/^nginx.service$/d' "$STUB_ACTIVE" 2>/dev/null || true
+
+
+# ---------- T39c: x-ui active but not listening -> honest failure ----------
+sed -i '/^x-ui.service$/d' "$STUB_UNITS" 2>/dev/null || true
+printf 'x-ui\n' >> "$STUB_ACTIVE"
+touch "$STUB_SSXUIOFF"
+: > "$STUB_CALLS"
+printf 'y\n\n' | xui_install > "$TDIR/t39c.out" 2> "$TDIR/t39c.err"
+if grep -q 'X-UI Panel did not start' "$TDIR/t39c.out" \
+   && ! grep -q 'SUCCESS: X-UI Panel is active' "$TDIR/t39c.out"; then
+  ok "T39c xui_install: service active but nothing listening -> honest failure, not false SUCCESS"
+else
+  notok "T39c xui_install no-listener path (out: $(tail -3 "$TDIR/t39c.out" | tr '\n' ';'))"
+fi
+rm -f "$STUB_SSXUIOFF"
+sed -i '/^x-ui$/d' "$STUB_ACTIVE" 2>/dev/null || true
+
+# ---------- T41: nginx install refuses while the WS proxy holds port 80 ----------
+mkdir -p /etc/falconproxy
+printf 'v0' > /etc/falconproxy/profile
+printf '80' > /etc/falconproxy/ports
+rm -f /etc/nginx/conf.d/kok-ws-proxy.conf
+printf '\n' | nginx_install_manage > "$TDIR/t41.out" 2> "$TDIR/t41.err"
+if grep -q 'already uses port 80' "$TDIR/t41.out" \
+   && ! grep -q 'SUCCESS: Nginx Proxy is active' "$TDIR/t41.out" \
+   && [ ! -f /etc/nginx/conf.d/kok-ws-proxy.conf ]; then
+  ok "T41 nginx_install: WS proxy on :80 -> install refused, no self-proxy loop, no false SUCCESS"
+else
+  notok "T41 nginx_install :80 refusal (config written: $([ -f /etc/nginx/conf.d/kok-ws-proxy.conf ] && echo yes || echo no), out: $(tail -3 "$TDIR/t41.out" | tr '\n' ';'))"
+fi
+rm -rf /etc/falconproxy
+
+# ---------- T42: dnstt_setup pre-flight - dead V2Ray offers the SSH forward ----------
+rm -rf "$DTP_DIR" "$DNSTT_DIR"
+mkdir -p "$DNSTT_DIR"
+rm -f "$STUB_SS8787"; touch "$STUB_SS22"
+rm -f /etc/systemd/system/dnstt.service
+sed -i '/^dnstt.service$/d' "$STUB_ENABLED" "$STUB_ACTIVE" 2>/dev/null || true
+printf '\ny\n\nexample.com\n\n\n' | dnstt_setup "" > "$TDIR/t42.out" 2> "$TDIR/t42.err"
+if grep -q 'Nothing is listening on port 8787' "$TDIR/t42.out" \
+   && grep -q 'SUCCESS: DNSTT has been installed and started' "$TDIR/t42.out" \
+   && [ "$(cat "$DNSTT_DIR/forward.txt" 2>/dev/null)" = "SSH (port 22)" ] \
+   && grep -qx 'dnstt.service' "$STUB_ACTIVE"; then
+  ok "T42 dnstt_setup: dead V2Ray 8787 -> offered SSH forward, switched, SUCCESS with SSH forward"
+else
+  notok "T42 dnstt_setup pre-flight switch (forward: $(cat "$DNSTT_DIR/forward.txt" 2>/dev/null), out: $(tail -4 "$TDIR/t42.out" | tr '\n' ';'))"
+fi
+rm -f /etc/systemd/system/dnstt.service "$STUB_SS22"
+sed -i '/^dnstt.service$/d' "$STUB_ENABLED" "$STUB_ACTIVE" 2>/dev/null || true
+
+# ---------- T42b: dnstt_setup crash loop - active but :53 not listening -> failure ----------
+rm -rf "$DNSTT_DIR"; mkdir -p "$DNSTT_DIR"
+touch "$STUB_SS8787"
+printf 'dnstt.service\n' >> "$STUB_ACTIVE"
+touch "$STUB_SS53OFF"
+rm -f /etc/systemd/system/dnstt.service
+printf '\n\nexample.com\n\n\n' | dnstt_setup "" > "$TDIR/t42b.out" 2> "$TDIR/t42b.err"
+if grep -q 'did not start' "$TDIR/t42b.out" \
+   && ! grep -q 'SUCCESS: DNSTT has been installed' "$TDIR/t42b.out"; then
+  ok "T42b dnstt_setup: service active but UDP :53 not listening -> honest failure, not false SUCCESS"
+else
+  notok "T42b dnstt_setup crash-loop path (out: $(tail -3 "$TDIR/t42b.out" | tr '\n' ';'))"
+fi
+rm -f /etc/systemd/system/dnstt.service "$STUB_SS8787" "$STUB_SS53OFF"
+sed -i '/^dnstt.service$/d' "$STUB_ENABLED" "$STUB_ACTIVE" 2>/dev/null || true
+
+# ---------- T42c: dnstt_setup aborts when BOTH forward targets are dead ----------
+rm -rf "$DNSTT_DIR"; mkdir -p "$DNSTT_DIR"
+rm -f "$STUB_SS22" "$STUB_SS8787" "$DNSTT_DIR/domain.txt"
+printf '1\n' | dnstt_setup "" > "$TDIR/t42c.out" 2> "$TDIR/t42c.err"
+if grep -q 'SSH is not listening on port 22' "$TDIR/t42c.out" \
+   && ! grep -q 'parent domain' "$TDIR/t42c.out" \
+   && [ ! -f "$DNSTT_DIR/domain.txt" ]; then
+  ok "T42c dnstt_setup: SSH forward dead too -> setup stopped before any domain/key work"
+else
+  notok "T42c dnstt_setup both-dead path (out: $(tail -3 "$TDIR/t42c.out" | tr '\n' ';'))"
+fi
+
+# ---------- T43: dnstt_setup key regeneration re-syncs the DT Proxy key ----------
+rm -rf "$DNSTT_DIR" "$DTP_DIR"
+mkdir -p "$DNSTT_DIR" "$DTP_DIR"
+printf 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee' > "$DNSTT_DIR/server.key"
+printf 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff' > "$DNSTT_DIR/server.pub"
+printf 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc' > "$DTP_DIR/server.key"
+printf 'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd' > "$DTP_DIR/server.pub"
+printf 'dt.example.com' > "$DTP_DIR/domain.txt"
+printf '5500' > "$DTP_DIR/port.txt"
+touch "$STUB_SS8787"
+printf 'kok-dtproxy.service\n' >> "$STUB_ACTIVE"
+rm -f /etc/systemd/system/dnstt.service
+sed -i '/^dnstt.service$/d' "$STUB_ENABLED" "$STUB_ACTIVE" 2>/dev/null || true
+printf '\n\nexample.com\n\n1\n' | dnstt_setup "" > "$TDIR/t43.out" 2> "$TDIR/t43.err"
+if [ "$(cat "$DTP_DIR/server.key" 2>/dev/null)" = "$(cat "$DNSTT_DIR/server.key" 2>/dev/null)" ] \
+   && [ "$(cat "$DTP_DIR/server.pub" 2>/dev/null)" = "$(cat "$DNSTT_DIR/server.pub" 2>/dev/null)" ] \
+   && [ "$(cat "$DTP_DIR/server.key" 2>/dev/null)" != "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc" ] \
+   && grep -qx 'kok-dtproxy.service' "$STUB_ACTIVE" \
+   && grep -q 'dtproxy key re-synced' "$CONF_DIR/dnstt-setup.log"; then
+  ok "T43 dnstt_setup: key regenerated -> DT Proxy key re-synced (same pubkey), service still active"
+else
+  notok "T43 dnstt key re-sync (dtp.key: $(cat "$DTP_DIR/server.key" 2>/dev/null | head -c 8), dnstt.key: $(cat "$DNSTT_DIR/server.key" 2>/dev/null | head -c 8), out: $(tail -3 "$TDIR/t43.out" | tr '\n' ';'))"
+fi
+rm -f /etc/systemd/system/dnstt.service "$STUB_SS8787"
+sed -i '/^dnstt.service$/d' "$STUB_ENABLED" "$STUB_ACTIVE" 2>/dev/null || true
+sed -i '/^kok-dtproxy.service$/d' "$STUB_ACTIVE" "$STUB_ENABLED" 2>/dev/null || true
+
+# ---------- T44a: dtproxy_setup refuses a busy UDP port ----------
+rm -rf "$DTP_DIR"; mkdir -p "$DNSTT_DIR"
+printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' > "$DNSTT_DIR/server.key"
+rm -f /etc/systemd/system/kok-dtproxy.service
+sed -i '/^kok-dtproxy.service$/d' "$STUB_ACTIVE" "$STUB_ENABLED" 2>/dev/null || true
+printf 'udp UNCONN 0 0 *:5500 *:* users:(("other",pid=1,fd=3))\n' > "$STUB_SSUDP"
+printf 'dt.example.com\n5500\n' | dtproxy_setup > "$TDIR/t44a.out" 2> "$TDIR/t44a.err"
+if grep -q 'UDP port 5500 is already in use' "$TDIR/t44a.out" \
+   && ! grep -qx 'kok-dtproxy.service' "$STUB_ACTIVE" \
+   && [ ! -f /etc/systemd/system/kok-dtproxy.service ]; then
+  ok "T44a dtproxy_setup: busy UDP port 5500 -> refused, service not started, no unit written"
+else
+  notok "T44a dtproxy_setup busy-port refusal (out: $(tail -3 "$TDIR/t44a.out" | tr '\n' ';'))"
+fi
+: > "$STUB_SSUDP"
+
+# ---------- T44b: dtproxy_setup prints details only when the endpoint is up ----------
+export STUB_DTPORT=5500
+printf 'dt.example.com\n5500\n' | dtproxy_setup > "$TDIR/t44b.out" 2> "$TDIR/t44b.err"
+if grep -q 'DT PROXY DETAILS' "$TDIR/t44b.out" \
+   && grep -qx 'kok-dtproxy.service' "$STUB_ENABLED" \
+   && grep -qx 'kok-dtproxy.service' "$STUB_ACTIVE" \
+   && [ "$(cat "$DTP_DIR/domain.txt" 2>/dev/null)" = "dt.example.com" ]; then
+  ok "T44b dtproxy_setup: port free -> details printed, service enabled + active"
+else
+  notok "T44b dtproxy_setup success path (out: $(tail -3 "$TDIR/t44b.out" | tr '\n' ';'))"
+fi
+rm -f /etc/systemd/system/kok-dtproxy.service
+export STUB_DTPORT=""
+sed -i '/^kok-dtproxy.service$/d' "$STUB_ACTIVE" "$STUB_ENABLED" 2>/dev/null || true
+
+# ---------- T45a: aborted dnstt_setup restores systemd-resolved ----------
+rm -rf "$DNSTT_DIR"; mkdir -p "$DNSTT_DIR"
+touch "$STUB_SS8787"
+printf 'systemd-resolved\n' >> "$STUB_ACTIVE"
+printf 'systemd-resolved\n' >> "$STUB_ENABLED"
+rm -f "$DNSTT_DIR/.resolved_stopped"
+printf '\n\nbad domain!!!\n' | dnstt_setup "" > "$TDIR/t45a.out" 2> "$TDIR/t45a.err"
+if grep -qx 'systemd-resolved' "$STUB_ACTIVE" \
+   && [ ! -f "$DNSTT_DIR/.resolved_stopped" ] \
+   && grep -q 'Invalid parent domain' "$TDIR/t45a.out"; then
+  ok "T45a dnstt_setup abort: systemd-resolved restored (service back, marker gone)"
+else
+  notok "T45a resolved restore (resolved active: $(grep -c '^systemd-resolved$' "$STUB_ACTIVE"), marker: $([ -f "$DNSTT_DIR/.resolved_stopped" ] && echo yes || echo no), out: $(tail -2 "$TDIR/t45a.out" | tr '\n' ';'))"
+fi
+sed -i '/^systemd-resolved$/d' "$STUB_ACTIVE" "$STUB_ENABLED" 2>/dev/null || true
+
+# ---------- T45b: abort does NOT restore resolved while DNSTT is still running ----------
+rm -rf "$DNSTT_DIR"; mkdir -p "$DNSTT_DIR"
+printf 'systemd-resolved\n' >> "$STUB_ACTIVE"
+printf 'dnstt.service\n' >> "$STUB_ACTIVE"
+printf 'dnstt.service\n' >> "$STUB_ENABLED"
+rm -f "$DNSTT_DIR/.resolved_stopped"
+printf '\n\nbad domain!!!\n' | dnstt_setup "" > "$TDIR/t45b.out" 2> "$TDIR/t45b.err"
+if ! grep -qx 'systemd-resolved' "$STUB_ACTIVE" \
+   && [ -f "$DNSTT_DIR/.resolved_stopped" ] \
+   && grep -qx 'dnstt.service' "$STUB_ACTIVE"; then
+  ok "T45b dnstt_setup abort: resolved NOT restored while DNSTT still runs (marker kept)"
+else
+  notok "T45b resolved kept stopped (resolved active: $(grep -c '^systemd-resolved$' "$STUB_ACTIVE"), marker: $([ -f "$DNSTT_DIR/.resolved_stopped" ] && echo yes || echo no))"
+fi
+rm -f "$DNSTT_DIR/.resolved_stopped"
+sed -i '/^systemd-resolved$/d' "$STUB_ACTIVE" "$STUB_ENABLED" 2>/dev/null || true
+sed -i '/^dnstt.service$/d' "$STUB_ACTIVE" "$STUB_ENABLED" 2>/dev/null || true
+
+# ---------- T45c: successful dnstt_setup keeps resolved stopped (DNSTT needs :53) ----------
+rm -rf "$DNSTT_DIR"; mkdir -p "$DNSTT_DIR"
+printf 'systemd-resolved\n' >> "$STUB_ACTIVE"
+printf 'systemd-resolved\n' >> "$STUB_ENABLED"
+rm -f /etc/systemd/system/dnstt.service
+sed -i '/^dnstt.service$/d' "$STUB_ENABLED" "$STUB_ACTIVE" 2>/dev/null || true
+printf '\n\nexample.com\n\n\n' | dnstt_setup "" > "$TDIR/t45c.out" 2> "$TDIR/t45c.err"
+if ! grep -qx 'systemd-resolved' "$STUB_ACTIVE" \
+   && grep -q 'SUCCESS: DNSTT has been installed and started' "$TDIR/t45c.out" \
+   && grep -qx 'dnstt.service' "$STUB_ACTIVE"; then
+  ok "T45c dnstt_setup success: resolved stays stopped (DNSTT owns :53), DNSTT active"
+else
+  notok "T45c dnstt_setup success path (resolved active: $(grep -c '^systemd-resolved$' "$STUB_ACTIVE"), out: $(tail -3 "$TDIR/t45c.out" | tr '\n' ';'))"
+fi
+rm -f /etc/systemd/system/dnstt.service "$STUB_SS8787" "$DNSTT_DIR/.resolved_stopped"
+sed -i '/^dnstt.service$/d' "$STUB_ENABLED" "$STUB_ACTIVE" 2>/dev/null || true
+sed -i '/^systemd-resolved$/d' "$STUB_ACTIVE" "$STUB_ENABLED" 2>/dev/null || true
 
 echo "RESULT: $PASS passed, $FAIL failed"
 echo "============================================================"
