@@ -62,14 +62,14 @@ chmod 600 "$DB" 2>/dev/null
 
 log() { echo "[$(date '+%F %T')] $*" >> "$LOG_FILE" 2>/dev/null; }
 
-# Every binary or installer fetched from the internet is pinned to a fixed
-# release tag or commit and verified (sha256 / commit id) before it is used.
+# Most binaries/installers fetched from the internet are pinned to a fixed
+# release tag or commit and verified (sha256 / commit id) before they are used.
+# Exceptions, at the user's explicit choice (2026-12-09): the alireza0 x-ui
+# installer (latest, no checksum, downloads with --no-check-certificate)
+# and the official ZiVPN zi.sh/ziun.sh (no checksum, amd64 binary only).
 # Values recorded 2026-12-08 from the upstream releases themselves:
-#  * 3x-ui tarball digests agree between the GitHub release API and the
-#    published <asset>.tar.gz.sha256 sidecar files.
 #  * udp-custom amd64 binary was downloaded at the pinned commit and hashed
 #    (ELF verified). No arm64 binary is published at that commit.
-#  * ZiVPN binaries were downloaded from the release and hashed (ELF verified).
 #  * Go 1.22.12 digests are from the official go.dev/dl/?mode=json&include=all.
 #  * badvpn tag 1.999.130 -> commit below (git ls-remote, 2026-12-08).
 #  * dnstt commit is the latest Mygod/dnstt commit (2025-12-31).
@@ -83,17 +83,6 @@ BADVPN_TAG="1.999.130"
 BADVPN_COMMIT="752c6b492bc6866e8af8313a6e348d5e0370fe1f"
 UDPCUSTOM_COMMIT="c76058cd37c1516b1c869e8ef45cdc952441b962"
 UDPCUSTOM_SHA256_AMD64="2a1b5584c7947feb5a02e847e09795751024f63ce7137a353c2b9c2a4282d636"
-ZIVPN_TAG="udp-zivpn_1.4.9"
-ZIVPN_SHA256_AMD64="df6658c195882ff2f6cefb44050e8cb2c238ceb2b6e3fbefb931698f4f0519cb"
-ZIVPN_SHA256_ARM64="1bc3f0a46db2b4a4771dd08e68e2134c55d7c48874334ed7bba512d983bfa83a"
-XUI_VERSION="v3.12.0"
-XUI_INSTALLER_URL="https://raw.githubusercontent.com/MHSanaei/3x-ui/v3.12.0/install.sh"
-XUI_INSTALLER_SHA256="74e7a67841e0390ca98bbcb91c1a931c2824eea0c8c4314214cdf8fafb787ec1"
-XUI_SHA256_AMD64="1ec662ba9339c97e827e8f6ddf6f3487421203dc95151bb587f68399416bafd2"
-XUI_SHA256_ARM64="0c86dbb958849a92f0c80203267b74055cb1783066fba5570784ab30b82d10c3"
-XUI_SHA256_386="fa72e099d90cff70c4b4cd33b84b532341f5b6e3a8b6c620e985957fac574195"
-XUI_SHA256_ARMV5="50111b11f222fdbe814a0b710e89b7091ce193cd88191ef444f13952469b01c3"
-XUI_SHA256_ARMV6="1be1de9e57bc143547a74e59a88fa34ebd794ab5d08c1ad0f87d2cf2b51bd851"
 
 # ---------- 2. Verification helpers ----------
 verify_sha256() { # verify_sha256 <file> <expected-hex> ; deletes the file on mismatch
@@ -1736,49 +1725,44 @@ zivpn_install() {
         fi
         press_enter; return
     fi
-    local asset expect=""
-    case "$(uname -m)" in
-        x86_64) asset="udp-zivpn-linux-amd64"; expect="$ZIVPN_SHA256_AMD64" ;;
-        aarch64|arm64) asset="udp-zivpn-linux-arm64"; expect="$ZIVPN_SHA256_ARM64" ;;
-        *) echo -e "${R}Unsupported architecture: $(uname -m)${N}"; press_enter; return ;;
-    esac
-    echo "Downloading ZiVPN server binary (pinned release ${ZIVPN_TAG})..."
-    curl -fsSL --max-time 180 "https://github.com/zahidbd2/udp-zivpn/releases/download/${ZIVPN_TAG}/$asset" -o /usr/local/bin/zivpn \
-        || { echo -e "${R}Download failed.${N}"; press_enter; return; }
-    verify_sha256 /usr/local/bin/zivpn "$expect" \
-        || { echo -e "${R}ZiVPN checksum mismatch - refusing to install.${N}"; press_enter; return; }
-    chmod +x /usr/local/bin/zivpn
-    mkdir -p /etc/zivpn
-    local pwlist pwjson
-    read -rp "ZiVPN UDP password(s), comma separated [zi]: " pwlist; pwlist="${pwlist:-zi}"
-    pwjson="$(printf '%s' "$pwlist" | sed 's/,/","/g')"
-    openssl req -new -newkey rsa:4096 -days 365 -nodes -x509 \
-        -subj "/C=US/ST=California/L=Los Angeles/O=Example Corp/OU=IT Department/CN=zivpn" \
-        -keyout /etc/zivpn/zivpn.key -out /etc/zivpn/zivpn.crt 2>/dev/null
-    cat > /etc/zivpn/config.json <<ZCFG
-{
-  "listen": ":5667",
-  "cert": "/etc/zivpn/zivpn.crt",
-  "key": "/etc/zivpn/zivpn.key",
-  "obfs": "zivpn",
-  "auth": {
-    "mode": "passwords",
-    "config": ["$pwjson"]
-  }
-}
-ZCFG
-    sysctl -w net.core.rmem_max=16777216 >/dev/null 2>&1
-    sysctl -w net.core.wmem_max=16777216 >/dev/null 2>&1
-    zivpn_write_unit
-    systemctl enable --now zivpn.service >/dev/null 2>&1
+    # The official installer ships an amd64 binary only.
+    if [ "$(uname -m)" != "x86_64" ]; then
+        echo -e "${R}ZiVPN official installer ships an amd64 binary only - cannot install on $(uname -m).${N}"
+        press_enter; return
+    fi
+    echo -e "${W}This runs the OFFICIAL ZiVPN installer (zahidbd2/udp-zivpn zi.sh).${N}"
+    echo -e "${W}It asks for the UDP password(s) itself, runs a full apt upgrade, and adds its own firewall rules.${N}"
+    local zi_tmp; zi_tmp="$(mktemp)"
+    if ! curl -fsSL --max-time 120 "https://raw.githubusercontent.com/zahidbd2/udp-zivpn/main/zi.sh" -o "$zi_tmp"; then
+        echo -e "${R}Could not download the ZiVPN installer.${N}"
+        rm -f "$zi_tmp"; press_enter; return
+    fi
+    bash "$zi_tmp"
+    rm -f "$zi_tmp"
     sleep 1
     if systemctl is-active --quiet zivpn.service; then
-        echo -e "${G}SUCCESS: ZiVPN is active (UDP :5667). Password(s): $pwlist${N}"; log "ZIVPN install"
+        local curpw
+        curpw="$(grep -o '"config": \[[^]]*\]' /etc/zivpn/config.json 2>/dev/null || echo '?')"
+        echo -e "${G}SUCCESS: ZiVPN is active (UDP :5667).${N}"
+        echo -e " Listening: UDP 5667 | Server: $(pub_ip) | Passwords: $curpw | obfs: zivpn"
+        echo -e " Status: $(systemctl is-active zivpn.service 2>/dev/null || echo unknown)"
+        echo -e "${G}ZiVPN is running. Client must use the same password(s), server IPv4, port 5667, obfs zivpn.${N}"
+        log "ZIVPN install"
     else echo -e "${R}Service did not start - check: systemctl status zivpn${N}"; fi
     press_enter
 }
 
 zivpn_uninstall() {
+    # Official uninstaller first (stops/disables the service, removes the
+    # unit + binary + /etc/zivpn, cache/swap cleanup), then our own hard-stop
+    # verification below makes sure nothing is left running.
+    local ziun_tmp; ziun_tmp="$(mktemp)"
+    if curl -fsSL --max-time 120 "https://raw.githubusercontent.com/zahidbd2/udp-zivpn/main/uninstall.sh" -o "$ziun_tmp"; then
+        bash "$ziun_tmp"
+    else
+        echo -e "${R}Could not download the official ZiVPN uninstaller - removing locally instead.${N}"
+    fi
+    rm -f "$ziun_tmp"
     local stopped=1
     stop_service_hard zivpn.service "zivpn" || stopped=0
     rm -f /etc/systemd/system/zivpn.service /usr/local/bin/zivpn
@@ -1795,28 +1779,22 @@ xui_install() {
     if systemctl list-unit-files 2>/dev/null | grep -q '^x-ui\.service' || [ -d /usr/local/x-ui ]; then
         echo -e "${G}X-UI Panel is already installed.${N}"; press_enter; return
     fi
-    echo -e "${W}This downloads and runs the OFFICIAL 3x-ui installer (mhsanaei/3x-ui on GitHub).${N}"
-    echo -e "${W}Pinned version ${XUI_VERSION} - the installer is checksum-verified before it runs,${N}"
-    echo -e "${W}and the installer itself verifies the release tarball checksum.${N}"
+    echo -e "${W}This downloads and runs the OFFICIAL x-ui installer (alireza0 - latest version, NOT 3x-ui).${N}"
+    echo -e "${W}Note: the installer is NOT checksum-verified and downloads with --no-check-certificate.${N}"
     echo -e "${W}It will ask you for a port / username / password - answer on screen.${N}"
     confirm_yn "Continue? [y/N]: " || { echo "Cancelled."; press_enter; return; }
     local xui_tmp; xui_tmp="$(mktemp)"
-    if ! curl -fsSL --max-time 120 "$XUI_INSTALLER_URL" -o "$xui_tmp"; then
+    if ! curl -fsSL --max-time 120 "https://x-ui.alireza0.dev/install.sh" -o "$xui_tmp"; then
         echo -e "${R}Could not download the X-UI installer.${N}"
         rm -f "$xui_tmp"; press_enter; return
     fi
-    if ! verify_sha256 "$xui_tmp" "$XUI_INSTALLER_SHA256"; then
-        echo -e "${R}X-UI installer checksum mismatch - refusing to run it.${N}"
-        rm -f "$xui_tmp"; log "XUI install REFUSED (installer checksum)"; press_enter; return
-    fi
-    echo -e "${G}Installer checksum verified (${XUI_VERSION}).${N}"
-    bash "$xui_tmp" "$XUI_VERSION"
+    bash "$xui_tmp"
     rm -f "$xui_tmp"
-    # The panel unit belongs to the 3x-ui installer: give it Restart=always
+    # The panel unit belongs to the upstream installer: give it Restart=always
     # via a drop-in (kok-watchdog.sh) and apply it now.
     watchdog_ensure_only
     if systemctl is-active --quiet x-ui 2>/dev/null; then systemctl restart x-ui 2>/dev/null; fi
-    log "XUI install attempted version=$XUI_VERSION"
+    log "XUI install attempted (alireza0 latest)"
     press_enter
 }
 
