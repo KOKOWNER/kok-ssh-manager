@@ -1,8 +1,14 @@
 // wsproxy.go - KOK Websockets Proxy (falconproxy-compatible role)
 // A small WebSocket -> SSH proxy written for KOK SSH Manager.
-// Accepts WebSocket upgrade requests on one or more TCP ports and pipes
-// the stream to a local backend (default 127.0.0.1:22). Non-WebSocket
-// requests get a plain camouflage HTTP response (profile dependent).
+// Two client modes on one or more TCP ports, both piped to a local
+// backend (default 127.0.0.1:22):
+//   - Real WebSocket clients (Sec-WebSocket-Key present): 101 handshake,
+//     then WebSocket framing both ways.
+//   - Payload clients (HTTP Injector "SSH + proxy + payload" style):
+//     HTTP request headers, a 101 (or 200) reply, then RAW bytes both
+//     ways - these clients do not speak WebSocket framing.
+// Non-matching requests get a plain camouflage HTTP response
+// (profile dependent).
 //
 // Usage: falconproxy -ports "80 8080" -backend 127.0.0.1:22 -profile rustfast|vodafone|v0
 package main
@@ -125,6 +131,29 @@ func landing(profile string) string {
 	}
 }
 
+// pipeRaw copies raw bytes src -> dst until either side ends, renewing
+// the read deadline on srcConn each round so an idle connection is
+// reaped after idleTimeout instead of being held forever. src may be a
+// buffered reader wrapping srcConn (bytes already read past the payload
+// headers must not be lost).
+func pipeRaw(dst net.Conn, src io.Reader, srcConn net.Conn, done func()) {
+	buf := make([]byte, 32768)
+	for {
+		_ = srcConn.SetReadDeadline(time.Now().Add(idleTimeout))
+		n, err := src.Read(buf)
+		if n > 0 {
+			_ = dst.SetWriteDeadline(time.Now().Add(30 * time.Second))
+			if _, werr := dst.Write(buf[:n]); werr != nil {
+				break
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	done()
+}
+
 func handleConn(client net.Conn, profile string) {
 	defer client.Close()
 	// The upgrade request must arrive promptly; a slowloris-style client
@@ -154,7 +183,37 @@ func handleConn(client net.Conn, profile string) {
 			wsKey = strings.TrimSpace(h[len("sec-websocket-key:"):])
 		}
 	}
-	if !strings.Contains(joined, "upgrade: websocket") || wsKey == "" {
+	method := ""
+	if len(headers) > 0 {
+		method = strings.ToUpper(strings.Fields(headers[0])[0])
+	}
+	if wsKey == "" || !strings.Contains(joined, "upgrade: websocket") {
+		// Payload mode (2026-12-14): HTTP Injector-style clients send
+		// payload headers and then raw SSH bytes - no Sec-WebSocket-Key,
+		// no framing. The old code closed these connections (v0 landing
+		// is empty), so install succeeded but connecting never worked.
+		// Answer 101 (200 for vodafone) and pipe raw bytes instead.
+		// Plain browser requests on camouflage profiles still get the
+		// landing page; v0 has no camouflage, so it always pipes.
+		if profile == "v0" || strings.Contains(joined, "upgrade:") || method == "CONNECT" {
+			backend, err := net.DialTimeout("tcp", *backendFlag, 5*time.Second)
+			if err != nil {
+				return
+			}
+			defer backend.Close()
+			resp := "HTTP/1.1 101 Switching Protocols\r\n\r\n"
+			if profile == "vodafone" {
+				resp = "HTTP/1.1 200 Connection Established\r\n\r\n"
+			}
+			if _, err := io.WriteString(client, resp); err != nil {
+				return
+			}
+			var once sync.Once
+			closeBoth := func() { client.Close(); backend.Close() }
+			go pipeRaw(backend, br, client, func() { once.Do(closeBoth) })
+			pipeRaw(client, backend, backend, func() { once.Do(closeBoth) })
+			return
+		}
 		if resp := landing(profile); resp != "" {
 			io.WriteString(client, resp)
 		}
