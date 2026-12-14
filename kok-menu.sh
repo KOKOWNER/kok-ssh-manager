@@ -2247,6 +2247,34 @@ banner_live_off() {
     rm -f "$BANNER_LIVE_MARKER" "$BANNER_LIVE_CRON"
 }
 
+# Point sshd at the banner file and restart SSH (shared by all banner
+# options so the config edit lives in exactly one place).
+banner_apply() {
+    [ -f /etc/ssh/sshd_config.kokbak ] || cp /etc/ssh/sshd_config /etc/ssh/sshd_config.kokbak 2>/dev/null
+    if grep -qE '^[[:space:]]*Banner[[:space:]]' /etc/ssh/sshd_config; then
+        sed -i "s|^[[:space:]]*Banner[[:space:]].*|Banner $BANNER_FILE|" /etc/ssh/sshd_config
+    else
+        echo "Banner $BANNER_FILE" >> /etc/ssh/sshd_config
+    fi
+    systemctl restart "$(ssh_service)" 2>/dev/null || service "$(ssh_service)" restart 2>/dev/null
+}
+
+# Multi-line colour banner (user asked 2026-12-14, like his HTTP Custom
+# config message): one colour per line via ANSI codes in the banner
+# file; apps that render ANSI show it coloured before login.
+banner_colour_kok() {
+    local esc=$'\033'
+    {
+        printf '%s\n' "${esc}[1;33m🌸 『 𝐊Ø.𝐊 』 🍀 PREMIUM VPN${esc}[0m"
+        printf '%s\n' "${esc}[38;5;51m🚀 Voucher Code မလိုပဲ ချိတ်သုံးနိုင်ပါတယ်ခင်ဗျာ${esc}[0m"
+        printf '%s\n' "${esc}[38;5;46m📢 FREE တင်တိုင်း သိရအောင် Channel ကို JOIN ထားပေးပါ${esc}[0m"
+        printf '%s\n' "${esc}[38;5;205m💰 ဝယ်ယူရန် ➜ @K0K241120${esc}[0m"
+        printf '%s\n' "${esc}[38;5;51m📢 Telegram Channel${esc}[0m"
+        printf '%s\n' "${esc}[4;38;5;39m👉 https://t.me/unlimiteddatasim${esc}[0m"
+    } > "$BANNER_FILE"
+    chmod 644 "$BANNER_FILE"
+}
+
 ssh_banner() {
     echo -e "${Y}--- SSH BANNER CONFIG ---${N}"
     if [ -f "$BANNER_FILE" ]; then echo -e " Current banner: ${G}$(cat "$BANNER_FILE")${N}"; else echo -e " Current banner: ${R}(none)${N}"; fi
@@ -2254,6 +2282,7 @@ ssh_banner() {
     echo -e " ${W}[1]${N} Set banner text (shown in apps before login)"
     echo -e " ${W}[2]${N} Remove banner"
     echo -e " ${W}[3]${N} Live banner (KOK CHANNEL + Traffic + Online users, auto-updates every minute)"
+    echo -e " ${W}[4]${N} KOK Colour Banner (multi-line, colours like HTTP Custom)"
     echo -e " ${W}[0]${N} Back"
     read -rp " Choose: " bc
     case "$bc" in
@@ -2262,13 +2291,7 @@ ssh_banner() {
             read -rp "Banner text: " bt
             [ -z "$bt" ] && { echo "Cancelled."; press_enter; return; }
             printf '%s\n' "$bt" > "$BANNER_FILE"; chmod 644 "$BANNER_FILE"
-            [ -f /etc/ssh/sshd_config.kokbak ] || cp /etc/ssh/sshd_config /etc/ssh/sshd_config.kokbak 2>/dev/null
-            if grep -qE '^[[:space:]]*Banner[[:space:]]' /etc/ssh/sshd_config; then
-                sed -i "s|^[[:space:]]*Banner[[:space:]].*|Banner $BANNER_FILE|" /etc/ssh/sshd_config
-            else
-                echo "Banner $BANNER_FILE" >> /etc/ssh/sshd_config
-            fi
-            systemctl restart "$(ssh_service)" 2>/dev/null || service "$(ssh_service)" restart 2>/dev/null
+            banner_apply
             log "BANNER set"
             echo -e "${G}Banner set and SSH restarted.${N}" ;;
         2)
@@ -2286,14 +2309,16 @@ ssh_banner() {
             echo -e "${G}Live banner ON - updates every minute.${N}"
             echo -e "${W}Current banner:${N}"
             cat "$BANNER_FILE"
-            [ -f /etc/ssh/sshd_config.kokbak ] || cp /etc/ssh/sshd_config /etc/ssh/sshd_config.kokbak 2>/dev/null
-            if grep -qE '^[[:space:]]*Banner[[:space:]]' /etc/ssh/sshd_config; then
-                sed -i "s|^[[:space:]]*Banner[[:space:]].*|Banner $BANNER_FILE|" /etc/ssh/sshd_config
-            else
-                echo "Banner $BANNER_FILE" >> /etc/ssh/sshd_config
-            fi
-            systemctl restart "$(ssh_service)" 2>/dev/null || service "$(ssh_service)" restart 2>/dev/null
+            banner_apply
             echo -e "${G}Banner line set in sshd_config, SSH restarted.${N}" ;;
+        4)
+            banner_live_off
+            banner_colour_kok
+            banner_apply
+            log "BANNER colour set"
+            echo -e "${G}KOK Colour Banner set and SSH restarted.${N}"
+            echo -e "${W}Preview:${N}"
+            cat "$BANNER_FILE" ;;
         *) echo "Back." ;;
     esac
     press_enter
