@@ -954,7 +954,7 @@ dnstt_setup() { # $1 = preset tunnel domain (optional, from CloudFlare flow)
     echo -e "${M}--- 📡 DNSTT (DNS Tunnel) Management ---${N}"
     mkdir -p "$DNSTT_DIR"; chmod 700 "$DNSTT_DIR"
     dnstt_log "setup start"
-    local preset="${1:-}" fchoice upstream fwdlabel mode ns_domain domain mtu parent rand
+    local preset="${1:-}" fchoice upstream fwdlabel mode ns_domain domain mtu parent rand vport
     local dnstt_ok=0 upstream_port=0 key_changed=0 backend_pending=0
     # If setup aborts after stopping systemd-resolved, put resolved back -
     # unless DNSTT itself is (still) running and needs :53. The trap runs on
@@ -1004,25 +1004,31 @@ dnstt_setup() { # $1 = preset tunnel domain (optional, from CloudFlare flow)
     echo
     echo -e "${W}Please choose where DNSTT should forward traffic:${N}"
     echo -e "  ${C}[ 1]${N} ➡ Forward to local SSH service (port $(ssh_port))"
-    echo -e "  ${C}[ 2]${N} ➡ Forward to local V2Ray backend (port 8787)"
+    echo -e "  ${C}[ 2]${N} ➡ Forward to local V2Ray backend (any port, default 8787)"
     read -rp "👉 Enter your choice [2]: " fchoice; fchoice="${fchoice:-2}"
     if [ "$fchoice" = "1" ]; then
         upstream="127.0.0.1:$(ssh_port)"; upstream_port="$(ssh_port)"; fwdlabel="SSH (port $(ssh_port))"
         echo -e "${C}ℹ DNSTT will forward to SSH on 127.0.0.1:$(ssh_port).${N}"
     else
-        upstream="127.0.0.1:8787"; upstream_port=8787; fwdlabel="V2Ray (port 8787)"
-        echo -e "${C}ℹ DNSTT will forward to the V2Ray backend on 127.0.0.1:8787.${N}"
+        # Teacher-parity (2026-12-14): any backend port can be typed in,
+        # not just 8787 - DNSTT forwards to the port given.
+        read -rp "👉 Enter V2Ray backend port [8787]: " vport; vport="${vport:-8787}"
+        if ! [[ "$vport" =~ ^[0-9]+$ ]] || [ "$vport" -lt 1 ] || [ "$vport" -gt 65535 ]; then
+            echo -e "${Y}Invalid port - using 8787.${N}"; vport=8787
+        fi
+        upstream="127.0.0.1:$vport"; upstream_port="$vport"; fwdlabel="V2Ray (port $vport)"
+        echo -e "${C}ℹ DNSTT will forward to the V2Ray backend on 127.0.0.1:$vport.${N}"
     fi
     # Teacher-parity (2026-12-14): choosing the V2Ray backend proceeds even
     # when nothing listens on 8787 yet - DNSTT forwards there regardless and
     # starts passing traffic once X-UI is installed and inbound 8787 opened.
     # Warn honestly instead of forcing the SSH forward. The SSH choice still
     # stops when sshd is dead: forwarding to a dead SSH is never intended.
-    if [ "$fchoice" = "2" ] && ! port_busy 8787; then
+    if [ "$fchoice" = "2" ] && ! port_busy "$upstream_port"; then
         backend_pending=1
-        echo -e "${Y}⚠ Nothing is listening on port 8787 yet - no V2Ray backend is running.${N}"
-        echo -e "${Y}DNSTT will still forward to 127.0.0.1:8787. Install X-UI (Protocol menu -> 12) and open inbound 8787 afterwards - it will start working then.${N}"
-        dnstt_log "WARN v2ray backend 8787 not listening yet, forwarding anyway"
+        echo -e "${Y}⚠ Nothing is listening on port $upstream_port yet - no V2Ray backend is running.${N}"
+        echo -e "${Y}DNSTT will still forward to 127.0.0.1:$upstream_port. Install X-UI (Protocol menu -> 12) and open inbound $upstream_port afterwards - it will start working then.${N}"
+        dnstt_log "WARN v2ray backend $upstream_port not listening yet, forwarding anyway"
     fi
     if [ "$fchoice" = "1" ] && ! port_busy "$upstream_port"; then
         echo -e "${R}SSH is not listening on port $upstream_port - setup stopped.${N}"; press_enter; return
@@ -1149,7 +1155,7 @@ dnstt_setup() { # $1 = preset tunnel domain (optional, from CloudFlare flow)
         dnstt_ok=1
         echo -e "${G}✅ SUCCESS: DNSTT has been installed and started!${N}"
         if [ "$backend_pending" = "1" ]; then
-            echo -e "${Y}⚠ V2Ray backend (8787) is not up yet - DNSTT is forwarding there; open inbound 8787 in X-UI and it will work.${N}"
+            echo -e "${Y}⚠ V2Ray backend ($upstream_port) is not up yet - DNSTT is forwarding there; open inbound $upstream_port in X-UI and it will work.${N}"
         fi
         dnstt_log "SUCCESS domain=$domain forward=$fwdlabel"
         echo
