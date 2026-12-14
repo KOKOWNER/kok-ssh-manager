@@ -2259,33 +2259,59 @@ banner_apply() {
     systemctl restart "$(ssh_service)" 2>/dev/null || service "$(ssh_service)" restart 2>/dev/null
 }
 
-# Multi-line colour banner (user asked 2026-12-14, like his HTTP Custom
-# config message): one colour per line via ANSI codes in the banner
-# file; apps that render ANSI show it coloured before login.
+# KOK Premium colour banner (user's own HTML design 2026-12-14,
+# converted to ANSI: #E60026 red -> 196, #D4AF37 gold -> 178,
+# #00C878 green -> 42; HTML font sizes have no terminal equivalent,
+# lines are centred instead). Apps that render ANSI show it coloured
+# before login.
 banner_colour_kok() {
     local esc=$'\033'
+    local red="${esc}[1;38;5;196m" gold="${esc}[1;38;5;178m" green="${esc}[1;38;5;42m" rst="${esc}[0m"
     {
-        printf '%s\n' "${esc}[1;33m🌸 『 𝐊Ø.𝐊 』 🍀 PREMIUM VPN${esc}[0m"
-        printf '%s\n' "${esc}[38;5;51m🚀 Voucher Code မလိုပဲ ချိတ်သုံးနိုင်ပါတယ်ခင်ဗျာ${esc}[0m"
-        printf '%s\n' "${esc}[38;5;46m📢 FREE တင်တိုင်း သိရအောင် Channel ကို JOIN ထားပေးပါ${esc}[0m"
-        printf '%s\n' "${esc}[38;5;205m💰 ဝယ်ယူရန် ➜ @K0K241120${esc}[0m"
-        printf '%s\n' "${esc}[38;5;51m📢 Telegram Channel${esc}[0m"
-        printf '%s\n' "${esc}[4;38;5;39m👉 https://t.me/unlimiteddatasim${esc}[0m"
+        printf '%s\n' "                ${red}『 𝐊Ø.𝐊 』${rst}"
+        printf '%s\n' "           ${gold}PREMIUM VPN SERVICE${rst}"
+        printf '%s\n' "            ${gold}━━━━━━━━━━━━━━━━━━${rst}"
+        printf '\n'
+        printf '%s\n' "                ${green}THANK YOU${rst}"
+        printf '%s\n' "          ${green}FOR USING OUR SERVICE${rst}"
+        printf '\n'
+        printf '%s\n' "        ${green}We Appreciate Your Support${rst}"
+        printf '%s\n' "      ${green}Enjoy Your Premium Experience${rst}"
+        printf '\n'
+        printf '%s\n' "            ${gold}OFFICIAL TELEGRAM${rst}"
+        printf '%s\n' "                ${red}@K0K241120${rst}"
+        printf '\n'
+        printf '%s\n' "            ${gold}━━━━━━━━━━━━━━━━━━${rst}"
+        printf '%s\n' "         ${green}THANK YOU FOR YOUR TRUST${rst}"
+        printf '%s\n' "        ${gold}KØ.K — PREMIUM EXPERIENCE${rst}"
     } > "$BANNER_FILE"
     chmod 644 "$BANNER_FILE"
 }
 
-# Write-your-own colour banner (user asked 2026-12-14): type lines one
-# by one, empty line finishes; each line gets the next colour from the
-# palette so it looks like the HTTP Custom config message.
+# Write-your-own colour banner (user asked 2026-12-14): type a line,
+# then pick its colour by number (he chooses colours himself; single
+# digit so phone-terminal typing stays light). Empty line finishes.
 banner_custom_colour() {
-    local esc=$'\033' line i=0
+    local esc=$'\033' line pick i=0 code
     local cols=("1;33" "38;5;51" "38;5;46" "38;5;205" "38;5;51" "4;38;5;39")
     echo -e "${W}Type your banner lines, one per line. Empty line = finish.${N}"
+    echo -e "${W}Colour per line: 1=Red 2=Gold 3=Green 4=Cyan 5=Pink 6=Blue 7=Yellow 8=White 0=Auto${N}"
     : > "$BANNER_FILE.tmp"
     while IFS= read -rp "> " line; do
         [ -z "$line" ] && break
-        printf '%s\n' "${esc}[${cols[$((i % ${#cols[@]}))]}m${line}${esc}[0m" >> "$BANNER_FILE.tmp"
+        read -rp "  Colour [0-8]: " pick
+        case "$pick" in
+            1) code="1;38;5;196" ;;
+            2) code="1;38;5;178" ;;
+            3) code="1;38;5;42" ;;
+            4) code="38;5;51" ;;
+            5) code="38;5;205" ;;
+            6) code="38;5;39" ;;
+            7) code="1;33" ;;
+            8) code="1;37" ;;
+            *) code="${cols[$((i % ${#cols[@]}))]}" ;;
+        esac
+        printf '%s\n' "${esc}[${code}m${line}${esc}[0m" >> "$BANNER_FILE.tmp"
         i=$((i + 1))
     done
     if [ "$i" -eq 0 ]; then
@@ -2304,8 +2330,8 @@ ssh_banner() {
     echo -e " ${W}[1]${N} Set banner text (shown in apps before login)"
     echo -e " ${W}[2]${N} Remove banner"
     echo -e " ${W}[3]${N} Live banner (KOK CHANNEL + Traffic + Online users, auto-updates every minute)"
-    echo -e " ${W}[4]${N} KOK Colour Banner (multi-line, colours like HTTP Custom)"
-    echo -e " ${W}[5]${N} Write your own banner (multi-line + colours)"
+    echo -e " ${W}[4]${N} KOK Premium Banner (red + gold + green design)"
+    echo -e " ${W}[5]${N} Write your own banner (pick colour per line)"
     echo -e " ${W}[0]${N} Back"
     read -rp " Choose: " bc
     case "$bc" in
