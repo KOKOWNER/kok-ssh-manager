@@ -2265,8 +2265,16 @@ banner_apply() {
 # lines are centred instead). Apps that render ANSI show it coloured
 # before login.
 banner_colour_kok() {
-    local esc=$'\033'
-    local red="${esc}[1;38;5;196m" gold="${esc}[1;38;5;178m" green="${esc}[1;38;5;42m" rst="${esc}[0m"
+    # $1 = plain | colour. NetMod shows ANSI codes as literal text
+    # (user screenshot 2026-12-14), so plain is the clean-everywhere
+    # choice; colour renders in HTTP Injector / terminal SSH.
+    local esc=$'\033' red gold green rst
+    if [ "${1:-colour}" = "plain" ]; then
+        red=""; gold=""; green=""; rst=""
+    else
+        red="${esc}[1;38;5;196m"; gold="${esc}[1;38;5;178m"
+        green="${esc}[1;38;5;42m"; rst="${esc}[0m"
+    fi
     {
         printf '%s\n' "                ${red}『 𝐊Ø.𝐊 』${rst}"
         printf '%s\n' "           ${gold}PREMIUM VPN SERVICE${rst}"
@@ -2292,13 +2300,19 @@ banner_colour_kok() {
 # then pick its colour by number (he chooses colours himself; single
 # digit so phone-terminal typing stays light). Empty line finishes.
 banner_custom_colour() {
-    local esc=$'\033' line pick i=0 code
+    # $1 = plain | colour (plain skips the colour picker entirely)
+    local esc=$'\033' line pick i=0 code style="${1:-colour}"
     local cols=("1;33" "38;5;51" "38;5;46" "38;5;205" "38;5;51" "4;38;5;39")
     echo -e "${W}Type your banner lines, one per line. Empty line = finish.${N}"
-    echo -e "${W}Colour per line: 1=Red 2=Gold 3=Green 4=Cyan 5=Pink 6=Blue 7=Yellow 8=White 0=Auto${N}"
+    [ "$style" = "colour" ] && echo -e "${W}Colour per line: 1=Red 2=Gold 3=Green 4=Cyan 5=Pink 6=Blue 7=Yellow 8=White 0=Auto${N}"
     : > "$BANNER_FILE.tmp"
     while IFS= read -rp "> " line; do
         [ -z "$line" ] && break
+        if [ "$style" = "plain" ]; then
+            printf '%s\n' "$line" >> "$BANNER_FILE.tmp"
+            i=$((i + 1))
+            continue
+        fi
         read -rp "  Colour [0-8]: " pick
         case "$pick" in
             1) code="1;38;5;196" ;;
@@ -2321,6 +2335,17 @@ banner_custom_colour() {
     fi
     mv "$BANNER_FILE.tmp" "$BANNER_FILE"
     chmod 644 "$BANNER_FILE"
+}
+
+# Ask plain vs colour; echoes the choice. NetMod shows ANSI codes as
+# literal text, so plain is the safe default for app banners.
+banner_style_prompt() {
+    local bs
+    echo -e "${W}Banner style:${N}" >&2
+    echo -e " ${W}[1]${N} Plain text (clean in every app, incl. NetMod)" >&2
+    echo -e " ${W}[2]${N} Colour codes (HTTP Injector/terminal only)" >&2
+    read -rp " Choose [1]: " bs
+    if [ "$bs" = "2" ]; then echo "colour"; else echo "plain"; fi
 }
 
 ssh_banner() {
@@ -2362,14 +2387,14 @@ ssh_banner() {
             echo -e "${G}Banner line set in sshd_config, SSH restarted.${N}" ;;
         4)
             banner_live_off
-            banner_colour_kok
+            banner_colour_kok "$(banner_style_prompt)"
             banner_apply
             log "BANNER colour set"
             echo -e "${G}KOK Colour Banner set and SSH restarted.${N}"
             echo -e "${W}Preview:${N}"
             cat "$BANNER_FILE" ;;
         5)
-            if banner_custom_colour; then
+            if banner_custom_colour "$(banner_style_prompt)"; then
                 banner_live_off
                 banner_apply
                 log "BANNER custom colour set"
