@@ -2260,38 +2260,29 @@ banner_apply() {
 }
 
 # KOK Premium colour banner (user's own HTML design 2026-12-14,
-# converted to ANSI: #E60026 red -> 196, #D4AF37 gold -> 178,
-# #00C878 green -> 42; HTML font sizes have no terminal equivalent,
-# lines are centred instead). Apps that render ANSI show it coloured
-# before login.
+# converted to ANSI: #FF1744 -> 197, #00DDA0 -> 43, #FFD54F -> 221,
+# #00CFFF -> 45, #FF4081 -> 204; HTML font sizes have no terminal
+# equivalent, lines are centred instead). Apps that render ANSI show
+# it coloured before login.
 banner_colour_kok() {
     # $1 = plain | colour. NetMod shows ANSI codes as literal text
     # (user screenshot 2026-12-14), so plain is the clean-everywhere
     # choice; colour renders in HTTP Injector / terminal SSH.
-    local esc=$'\033' red gold green rst
+    local esc=$'\033' c1 c2 c3 c4 c5 rst
     if [ "${1:-colour}" = "plain" ]; then
-        red=""; gold=""; green=""; rst=""
+        c1=""; c2=""; c3=""; c4=""; c5=""; rst=""
     else
-        red="${esc}[1;38;5;196m"; gold="${esc}[1;38;5;178m"
-        green="${esc}[1;38;5;42m"; rst="${esc}[0m"
+        c1="${esc}[1;38;5;197m"; c2="${esc}[1;38;5;43m"
+        c3="${esc}[1;38;5;221m"; c4="${esc}[1;38;5;45m"
+        c5="${esc}[1;38;5;204m"; rst="${esc}[0m"
     fi
     {
-        printf '%s\n' "                ${red}『 𝐊Ø.𝐊 』${rst}"
-        printf '%s\n' "           ${gold}PREMIUM VPN SERVICE${rst}"
-        printf '%s\n' "            ${gold}━━━━━━━━━━━━━━━━━━${rst}"
+        printf '%s\n' "                ${c1}『 𝐊Ø.𝐊 』${rst}"
+        printf '%s\n' "               ${c2}PREMIUM VPN${rst}"
+        printf '%s\n' "           ${c3}✦ BEST VPN SERVICE ✦${rst}"
         printf '\n'
-        printf '%s\n' "                ${green}THANK YOU${rst}"
-        printf '%s\n' "          ${green}FOR USING OUR SERVICE${rst}"
-        printf '\n'
-        printf '%s\n' "        ${green}We Appreciate Your Support${rst}"
-        printf '%s\n' "      ${green}Enjoy Your Premium Experience${rst}"
-        printf '\n'
-        printf '%s\n' "            ${gold}OFFICIAL TELEGRAM${rst}"
-        printf '%s\n' "                ${red}@K0K241120${rst}"
-        printf '\n'
-        printf '%s\n' "            ${gold}━━━━━━━━━━━━━━━━━━${rst}"
-        printf '%s\n' "         ${green}THANK YOU FOR YOUR TRUST${rst}"
-        printf '%s\n' "        ${gold}KØ.K — PREMIUM EXPERIENCE${rst}"
+        printf '%s\n' "                 ${c4}Telegram${rst}"
+        printf '%s\n' "                ${c5}@K0K241120${rst}"
     } > "$BANNER_FILE"
     chmod 644 "$BANNER_FILE"
 }
@@ -2355,7 +2346,7 @@ ssh_banner() {
     echo -e " ${W}[1]${N} Set banner text (shown in apps before login)"
     echo -e " ${W}[2]${N} Remove banner"
     echo -e " ${W}[3]${N} Live banner (KOK CHANNEL + Traffic + Online users, auto-updates every minute)"
-    echo -e " ${W}[4]${N} KOK Premium Banner (red + gold + green design)"
+    echo -e " ${W}[4]${N} KOK Premium Banner (colour design)"
     echo -e " ${W}[5]${N} Write your own banner (pick colour per line)"
     echo -e " ${W}[0]${N} Back"
     read -rp " Choose: " bc
