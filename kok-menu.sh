@@ -2275,6 +2275,28 @@ banner_colour_kok() {
     chmod 644 "$BANNER_FILE"
 }
 
+# Write-your-own colour banner (user asked 2026-12-14): type lines one
+# by one, empty line finishes; each line gets the next colour from the
+# palette so it looks like the HTTP Custom config message.
+banner_custom_colour() {
+    local esc=$'\033' line i=0
+    local cols=("1;33" "38;5;51" "38;5;46" "38;5;205" "38;5;51" "4;38;5;39")
+    echo -e "${W}Type your banner lines, one per line. Empty line = finish.${N}"
+    : > "$BANNER_FILE.tmp"
+    while IFS= read -rp "> " line; do
+        [ -z "$line" ] && break
+        printf '%s\n' "${esc}[${cols[$((i % ${#cols[@]}))]}m${line}${esc}[0m" >> "$BANNER_FILE.tmp"
+        i=$((i + 1))
+    done
+    if [ "$i" -eq 0 ]; then
+        rm -f "$BANNER_FILE.tmp"
+        echo "Cancelled."
+        return 1
+    fi
+    mv "$BANNER_FILE.tmp" "$BANNER_FILE"
+    chmod 644 "$BANNER_FILE"
+}
+
 ssh_banner() {
     echo -e "${Y}--- SSH BANNER CONFIG ---${N}"
     if [ -f "$BANNER_FILE" ]; then echo -e " Current banner: ${G}$(cat "$BANNER_FILE")${N}"; else echo -e " Current banner: ${R}(none)${N}"; fi
@@ -2283,6 +2305,7 @@ ssh_banner() {
     echo -e " ${W}[2]${N} Remove banner"
     echo -e " ${W}[3]${N} Live banner (KOK CHANNEL + Traffic + Online users, auto-updates every minute)"
     echo -e " ${W}[4]${N} KOK Colour Banner (multi-line, colours like HTTP Custom)"
+    echo -e " ${W}[5]${N} Write your own banner (multi-line + colours)"
     echo -e " ${W}[0]${N} Back"
     read -rp " Choose: " bc
     case "$bc" in
@@ -2319,6 +2342,15 @@ ssh_banner() {
             echo -e "${G}KOK Colour Banner set and SSH restarted.${N}"
             echo -e "${W}Preview:${N}"
             cat "$BANNER_FILE" ;;
+        5)
+            if banner_custom_colour; then
+                banner_live_off
+                banner_apply
+                log "BANNER custom colour set"
+                echo -e "${G}Your colour banner set and SSH restarted.${N}"
+                echo -e "${W}Preview:${N}"
+                cat "$BANNER_FILE"
+            fi ;;
         *) echo "Back." ;;
     esac
     press_enter
