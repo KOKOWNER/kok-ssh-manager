@@ -1133,6 +1133,30 @@ fi
 rm -f /etc/systemd/system/dnstt.service "$STUB_SS22"
 sed -i '/^dnstt.service$/d' "$STUB_ENABLED" "$STUB_ACTIVE" 2>/dev/null || true
 
+# ---------- T47: custom banner paste survives colour mode ----------
+# Regression for 2026-12-14 live failure: pasting a multi-line banner
+# into colour mode fed each line into the Colour prompt and ate it.
+printf '                KOK\n               PREMIUM VPN\n           BEST VPN SERVICE\n\n' \
+  | banner_custom_colour colour > "$TDIR/t47.out" 2> "$TDIR/t47.err"
+plain47="$(sed 's/\x1b\[[0-9;]*m//g' "$BANNER_FILE")"
+if [ "$(printf '%s\n' "$plain47" | wc -l)" = "3" ] \
+   && printf '%s\n' "$plain47" | sed -n '1p' | grep -qxF '                KOK' \
+   && printf '%s\n' "$plain47" | sed -n '2p' | grep -qxF '               PREMIUM VPN' \
+   && printf '%s\n' "$plain47" | sed -n '3p' | grep -qxF '           BEST VPN SERVICE' \
+   && grep -q "$(printf '\033')" "$BANNER_FILE"; then
+  ok "T47 banner_custom_colour: multi-line paste kept whole (auto colours, leading spaces kept)"
+else
+  notok "T47 banner paste (banner: $(printf '%s' "$plain47" | tr '\n' ';'))"
+fi
+# Single-digit colour picks still work line by line.
+printf 'HELLO\n1\nWORLD\n3\n\n' | banner_custom_colour colour > "$TDIR/t47b.out" 2> "$TDIR/t47b.err"
+if grep -qF "$(printf '\033[1;31mHELLO\033[0m')" "$BANNER_FILE" \
+   && grep -qF "$(printf '\033[1;32mWORLD\033[0m')" "$BANNER_FILE"; then
+  ok "T47b banner_custom_colour: typed colour picks 1/3 still honoured"
+else
+  notok "T47b banner colour picks (banner: $(cat -v "$BANNER_FILE" | tr '\n' ';'))"
+fi
+
 echo "RESULT: $PASS passed, $FAIL failed"
 echo "============================================================"
 [ "$FAIL" -eq 0 ]
