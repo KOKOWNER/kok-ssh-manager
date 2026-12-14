@@ -1,3 +1,4 @@
 # KOK SSH MANAGER key database
 # Format: KEY|EXPIRY_DATE|ALLOWED_IP   (IP empty = any IP)
 # Remove a line to revoke that key. Past EXPIRY_DATE blocks the key.
+KOK-ZX4SK1-V2N1A6|2027-02-03|13.140.134.187
