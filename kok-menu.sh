@@ -2259,22 +2259,18 @@ banner_apply() {
     systemctl restart "$(ssh_service)" 2>/dev/null || service "$(ssh_service)" restart 2>/dev/null
 }
 
-# KOK Premium colour banner (user's own HTML design 2026-12-14,
-# converted to ANSI: #FF1744 -> 197, #00DDA0 -> 43, #FFD54F -> 221,
-# #00CFFF -> 45, #FF4081 -> 204; HTML font sizes have no terminal
-# equivalent, lines are centred instead). Apps that render ANSI show
-# it coloured before login.
+# KOK Premium colour banner (user's own HTML design 2026-12-14).
+# Basic ANSI codes only: NetMod renders basic colours (teacher's
+# yellow ACCOUNT STATUS, screenshot 2026-12-15) but shows 256-colour
+# codes as literal text. Lines centred; HTML sizes dropped.
 banner_colour_kok() {
-    # $1 = plain | colour. NetMod shows ANSI codes as literal text
-    # (user screenshot 2026-12-14), so plain is the clean-everywhere
-    # choice; colour renders in HTTP Injector / terminal SSH.
+    # $1 = plain | colour
     local esc=$'\033' c1 c2 c3 c4 c5 rst
     if [ "${1:-colour}" = "plain" ]; then
         c1=""; c2=""; c3=""; c4=""; c5=""; rst=""
     else
-        c1="${esc}[1;38;5;197m"; c2="${esc}[1;38;5;43m"
-        c3="${esc}[1;38;5;221m"; c4="${esc}[1;38;5;45m"
-        c5="${esc}[1;38;5;204m"; rst="${esc}[0m"
+        c1="${esc}[1;31m"; c2="${esc}[1;32m"; c3="${esc}[1;33m"
+        c4="${esc}[1;36m"; c5="${esc}[1;35m"; rst="${esc}[0m"
     fi
     {
         printf '%s\n' "                ${c1}『 𝐊Ø.𝐊 』${rst}"
@@ -2292,28 +2288,46 @@ banner_colour_kok() {
 # digit so phone-terminal typing stays light). Empty line finishes.
 banner_custom_colour() {
     # $1 = plain | colour (plain skips the colour picker entirely)
-    local esc=$'\033' line pick i=0 code style="${1:-colour}"
-    local cols=("1;33" "38;5;51" "38;5;46" "38;5;205" "38;5;51" "4;38;5;39")
-    echo -e "${W}Type your banner lines, one per line. Empty line = finish.${N}"
-    [ "$style" = "colour" ] && echo -e "${W}Colour per line: 1=Red 2=Gold 3=Green 4=Cyan 5=Pink 6=Blue 7=Yellow 8=White 0=Auto${N}"
+    # Paste-safe (2026-12-14 live failure): pasting a whole multi-line
+    # banner into colour mode fed each pasted line into the Colour
+    # prompt and ate it. Now a Colour answer that is not a single
+    # digit 0-8 is treated as the NEXT banner line (auto colour for
+    # the current one), so copy-paste works in both modes. Leading
+    # spaces are kept (centred designs survive the paste).
+    local esc=$'\033' line pick pick_t pending="" have_pending=0 i=0 code style="${1:-colour}"
+    # Basic ANSI only - NetMod renders these; 256-colour codes show as text.
+    local cols=("1;33" "1;36" "1;32" "1;35" "1;36" "1;34")
+    echo -e "${W}Type or paste your banner lines. Empty line = finish.${N}"
+    [ "$style" = "colour" ] && echo -e "${W}Colour per line: 1=Red 2=Yellow 3=Green 4=Cyan 5=Pink 6=Blue 7=White 0=Auto (paste = auto)${N}"
     : > "$BANNER_FILE.tmp"
-    while IFS= read -rp "> " line; do
+    while :; do
+        if [ "$have_pending" = "1" ]; then
+            line="$pending"; pending=""; have_pending=0
+        else
+            IFS= read -rp "> " line || break
+        fi
         [ -z "$line" ] && break
         if [ "$style" = "plain" ]; then
             printf '%s\n' "$line" >> "$BANNER_FILE.tmp"
             i=$((i + 1))
             continue
         fi
-        read -rp "  Colour [0-8]: " pick
-        case "$pick" in
-            1) code="1;38;5;196" ;;
-            2) code="1;38;5;178" ;;
-            3) code="1;38;5;42" ;;
-            4) code="38;5;51" ;;
-            5) code="38;5;205" ;;
-            6) code="38;5;39" ;;
-            7) code="1;33" ;;
-            8) code="1;37" ;;
+        IFS= read -rp "  Colour [0-7]: " pick || pick=""
+        pick_t="${pick#"${pick%%[![:space:]]*}"}"
+        pick_t="${pick_t%"${pick_t##*[![:space:]]}"}"
+        case "$pick_t" in
+            [0-7]) ;;
+            "") pick_t="0" ;;
+            *) pending="$pick"; have_pending=1; pick_t="0" ;;
+        esac
+        case "$pick_t" in
+            1) code="1;31" ;;
+            2) code="1;33" ;;
+            3) code="1;32" ;;
+            4) code="1;36" ;;
+            5) code="1;35" ;;
+            6) code="1;34" ;;
+            7) code="1;37" ;;
             *) code="${cols[$((i % ${#cols[@]}))]}" ;;
         esac
         printf '%s\n' "${esc}[${code}m${line}${esc}[0m" >> "$BANNER_FILE.tmp"
@@ -2328,26 +2342,73 @@ banner_custom_colour() {
     chmod 644 "$BANNER_FILE"
 }
 
-# Ask plain vs colour; echoes the choice. NetMod shows ANSI codes as
-# literal text, so plain is the safe default for app banners.
+# Ask plain vs colour; echoes the choice. Colour uses basic ANSI
+# codes, which NetMod renders (256-colour codes show as literal text).
 banner_style_prompt() {
     local bs
     echo -e "${W}Banner style:${N}" >&2
-    echo -e " ${W}[1]${N} Plain text (clean in every app, incl. NetMod)" >&2
-    echo -e " ${W}[2]${N} Colour codes (HTTP Injector/terminal only)" >&2
-    read -rp " Choose [1]: " bs
-    if [ "$bs" = "2" ]; then echo "colour"; else echo "plain"; fi
+    echo -e " ${W}[1]${N} Plain text (no colour)" >&2
+    echo -e " ${W}[2]${N} Colour (shows in NetMod / HTTP Injector)" >&2
+    read -rp " Choose [2]: " bs
+    if [ "$bs" = "1" ]; then echo "plain"; else echo "colour"; fi
+}
+
+# Account Status banner (user asked 2026-12-15, like his teacher's):
+# shown at login via PAM (pam_exec stdout), per-user info, NO password.
+# Basic ANSI yellow header - NetMod renders basic codes.
+pam_account_banner() {
+    local u="${PAM_USER:-}" row e l bw now left d h sess bwdisp esc=$'\033'
+    [ -z "$u" ] && return 0
+    row="$(db_get "$u" 2>/dev/null)"
+    [ -z "$row" ] && return 0
+    e="$(echo "$row" | cut -d'|' -f4)"
+    l="$(echo "$row" | cut -d'|' -f5)"
+    bw="$(echo "$row" | cut -d'|' -f7)"
+    now=$(date +%s); left=$(( e - now ))
+    printf '%s\n' "${esc}[1;33m✨ ACCOUNT STATUS ✨${esc}[0m"
+    printf '\n'
+    printf '%s\n' "👤 Username : $u"
+    if [ "$left" -gt 0 ]; then
+        d=$(( left / 86400 )); h=$(( (left % 86400) / 3600 ))
+        printf '%s\n' "📅 Expiration : $(date -d "@$e" '+%Y-%m-%d') (${d}d ${h}h)"
+    else
+        printf '%s\n' "📅 Expiration : $(date -d "@$e" '+%Y-%m-%d') (Expired)"
+    fi
+    if [ -z "$bw" ] || [ "$bw" = "0" ]; then bwdisp="Unlimited"; else bwdisp="$(bw_used_display "$u" "$bw")"; fi
+    printf '%s\n' "📊 Bandwidth : $bwdisp"
+    sess="$(who 2>/dev/null | awk -v u="$u" '$1==u' | wc -l)"
+    printf '%s\n' "🔕 Sessions : ${sess}/$([ "$l" = "0" ] && echo "∞" || echo "$l")"
+    return 0
+}
+
+# Toggle the PAM account banner line in /etc/pam.d/sshd. optional +
+# always-exit-0 script, so a failure can never block login.
+banner_account_toggle() {
+    local pam=/etc/pam.d/sshd
+    local line='auth optional pam_exec.so stdout /usr/local/kok-manager/kok-menu.sh --pam-banner'
+    if grep -q 'kok-menu.sh --pam-banner' "$pam" 2>/dev/null; then
+        sed -i '\|kok-menu.sh --pam-banner|d' "$pam"
+        log "BANNER account off"
+        echo -e "${G}Account Status banner OFF.${N}"
+    else
+        [ -f "$pam.kokbak" ] || cp "$pam" "$pam.kokbak" 2>/dev/null
+        echo "$line" >> "$pam"
+        log "BANNER account on"
+        echo -e "${G}Account Status banner ON - at login users see username, expiry, bandwidth, sessions (no password).${N}"
+    fi
 }
 
 ssh_banner() {
     echo -e "${Y}--- SSH BANNER CONFIG ---${N}"
     if [ -f "$BANNER_FILE" ]; then echo -e " Current banner: ${G}$(cat "$BANNER_FILE")${N}"; else echo -e " Current banner: ${R}(none)${N}"; fi
     if [ -f "$BANNER_LIVE_MARKER" ]; then echo -e " Live banner: ${G}ON (updates every minute)${N}"; fi
+    if grep -q 'kok-menu.sh --pam-banner' /etc/pam.d/sshd 2>/dev/null; then echo -e " Account Status banner: ${G}ON${N}"; fi
     echo -e " ${W}[1]${N} Set banner text (shown in apps before login)"
     echo -e " ${W}[2]${N} Remove banner"
     echo -e " ${W}[3]${N} Live banner (KOK CHANNEL + Traffic + Online users, auto-updates every minute)"
     echo -e " ${W}[4]${N} KOK Premium Banner (colour design)"
     echo -e " ${W}[5]${N} Write your own banner (pick colour per line)"
+    echo -e " ${W}[6]${N} Account Status banner ON/OFF (username, expiry, bandwidth, sessions)"
     echo -e " ${W}[0]${N} Back"
     read -rp " Choose: " bc
     case "$bc" in
@@ -2393,6 +2454,8 @@ ssh_banner() {
                 echo -e "${W}Preview:${N}"
                 cat "$BANNER_FILE"
             fi ;;
+        6)
+            banner_account_toggle ;;
         *) echo "Back." ;;
     esac
     press_enter
@@ -2629,6 +2692,7 @@ print_main_menu() {
 # Cron entry point for the live banner (no root check, no activation gate:
 # the updater only rewrites the banner file). See banner_update_live.
 if [ "${1:-}" = "--update-banner" ]; then banner_update_live; exit 0; fi
+if [ "${1:-}" = "--pam-banner" ]; then pam_account_banner; exit 0; fi
 [ "$(id -u)" = "0" ] || { echo -e "${R}Please run as root (sudo menu).${N}"; exit 1; }
 check_activation
 
