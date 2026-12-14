@@ -2451,6 +2451,20 @@ banner_account_toggle() {
     fi
 }
 
+# Idempotent ON for one-shot CLI setup (menu --account-on).
+banner_account_on() {
+    local pam=/etc/pam.d/sshd
+    local line='auth optional pam_exec.so stdout /usr/local/kok-manager/kok-menu.sh --pam-banner'
+    if grep -q 'kok-menu.sh --pam-banner' "$pam" 2>/dev/null; then
+        echo -e "${G}Account Status banner already ON.${N}"
+    else
+        [ -f "$pam.kokbak" ] || cp "$pam" "$pam.kokbak" 2>/dev/null
+        echo "$line" >> "$pam"
+        log "BANNER account on"
+        echo -e "${G}Account Status banner ON.${N}"
+    fi
+}
+
 ssh_banner() {
     echo -e "${Y}--- SSH BANNER CONFIG ---${N}"
     if [ -f "$BANNER_FILE" ]; then echo -e " Current banner: ${G}$(cat "$BANNER_FILE")${N}"; else echo -e " Current banner: ${R}(none)${N}"; fi
@@ -2746,6 +2760,21 @@ print_main_menu() {
 # the updater only rewrites the banner file). See banner_update_live.
 if [ "${1:-}" = "--update-banner" ]; then banner_update_live; exit 0; fi
 if [ "${1:-}" = "--pam-banner" ]; then pam_account_banner; exit 0; fi
+# One-shot CLI setup (user copy-pastes a single block on the VPS):
+#   menu --banner-html   set the HTML colour banner
+#   menu --account-on    turn the Account Status banner on
+if [ "${1:-}" = "--banner-html" ]; then
+    [ "$(id -u)" = "0" ] || { echo "Run as root."; exit 1; }
+    banner_live_off; banner_colour_kok html; banner_apply
+    log "BANNER html set (cli)"
+    echo "HTML colour banner set and SSH restarted."
+    exit 0
+fi
+if [ "${1:-}" = "--account-on" ]; then
+    [ "$(id -u)" = "0" ] || { echo "Run as root."; exit 1; }
+    banner_account_on
+    exit 0
+fi
 [ "$(id -u)" = "0" ] || { echo -e "${R}Please run as root (sudo menu).${N}"; exit 1; }
 check_activation
 
