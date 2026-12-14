@@ -53,10 +53,11 @@ KOK_RAW="https://raw.githubusercontent.com/KOKOWNER/kok-ssh-manager/main"
 R='\033[1;31m'; G='\033[1;32m'; Y='\033[1;33m'; B='\033[1;34m'
 M='\033[1;35m'; C='\033[1;36m'; W='\033[1;37m'; N='\033[0m'
 
-# Menu theme (picked by the user 2026-12-09, changed to pink+blue 2026-12-09 23:29): hot pink + royal blue + violet.
-TH_USER='\033[38;5;198m'   # USER MANAGEMENT labels/bars (hot pink)
-TH_VPN='\033[38;5;27m'    # VPN & PROTOCOLS labels/bars (royal blue)
-TH_SYS='\033[38;5;141m'    # SYSTEM SETTINGS labels/bars (violet)
+# Menu theme (user picked Vivid 4 on 2026-12-14, superseding pink+blue):
+# bright cyan + pink-magenta + orange.
+TH_USER='\033[38;5;51m'   # USER MANAGEMENT labels/bars (bright cyan)
+TH_VPN='\033[38;5;165m'   # VPN & PROTOCOLS labels/bars (pink-magenta)
+TH_SYS='\033[38;5;208m'   # SYSTEM SETTINGS labels/bars (orange)
 
 mkdir -p "$CONF_DIR"
 touch "$DB" 2>/dev/null
@@ -386,14 +387,17 @@ header() {
     tw=$(tput cols 2>/dev/null || echo 60)
     [ "$tw" -gt 60 ] && tw=60
     [ "$tw" -lt 40 ] && tw=40
+    # KOK centred over MANAGER as one straight block (user asked
+    # 2026-12-14: header text straight/aligned like his teacher's).
+    # MANAGER is 37 wide, KOK 16, so KOK sits 10 columns further right
+    # at any terminal width instead of each word centring on its own.
+    pad=$(( (tw - 37) / 2 )); [ "$pad" -lt 0 ] && pad=0
     for r in "${KOK_ROWS[@]}"; do
         printf -v r '%-16s' "$r"
-        pad=$(( (tw - 16) / 2 )); [ "$pad" -lt 0 ] && pad=0
-        grad_row "$r" "$pad" "${KOK_COLS[@]}"
+        grad_row "$r" "$((pad + 10))" "${KOK_COLS[@]}"
     done
     for r in "${MANAGER_ROWS[@]}"; do
         printf -v r '%-37s' "$r"
-        pad=$(( (tw - 37) / 2 )); [ "$pad" -lt 0 ] && pad=0
         grad_row "$r" "$pad" "${MANAGER_COLS[@]}"
     done
     echo
