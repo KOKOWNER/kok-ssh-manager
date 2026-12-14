@@ -105,7 +105,12 @@ verify_elf() { # verify_elf <file> : non-empty + ELF magic (binaries with no pub
     [ "$magic" = "7f454c46" ]
 }
 
-# ---------- 3. Serial-key activation (local only) ----------
+# ---------- 3. Serial-key activation ----------
+# Teacher-style online key database (user asked 2026-12-15): keys-db.txt
+# in the GitHub repo, one KEY|EXPIRY_DATE|ALLOWED_IP per line (IP empty
+# = any). Removing a line revokes that key; past EXPIRY blocks it.
+# Owner local keys.txt (existing installs) still activates offline.
+KEY_DB_URL="${KOK_KEY_DB_URL:-https://raw.githubusercontent.com/KOKOWNER/kok-ssh-manager/main/keys-db.txt}"
 key_hash() { printf '%s' "$1" | sha256sum | awk '{print $1}'; }
 
 # valid_key <key> : true when the key is listed in keys.txt.
@@ -123,9 +128,31 @@ valid_key() {
     return 1
 }
 
+# remote_key_ok <key>: 0 = valid, 1 = invalid/expired/wrong IP,
+# 2 = key database unreachable (offline grace).
+remote_key_ok() {
+    local db line exp ip myip today
+    db="$(curl -fsSL --max-time 10 "$KEY_DB_URL" 2>/dev/null)" || return 2
+    [ -z "$db" ] && return 2
+    line="$(printf '%s\n' "$db" | grep -F "$1|" | head -1)"
+    [ -z "$line" ] && return 1
+    exp="$(printf '%s' "$line" | cut -d'|' -f2 | tr -d ' \r')"
+    ip="$(printf '%s' "$line" | cut -d'|' -f3 | tr -d ' \r')"
+    today="$(date +%F)"
+    if [ -n "$exp" ] && [[ "$today" > "$exp" ]]; then return 1; fi
+    if [ -n "$ip" ]; then
+        myip="$(curl -fsSL --max-time 10 https://api.ipify.org 2>/dev/null)"
+        [ "$myip" = "$ip" ] || return 1
+    fi
+    return 0
+}
+
 check_activation() {
-    if [ -f "$ACT_FILE" ]; then
-        local saved; saved="$(cat "$ACT_FILE" 2>/dev/null)"
+    local saved=""
+    [ -f "$ACT_FILE" ] && saved="$(cat "$ACT_FILE" 2>/dev/null)"
+    if [ -n "$saved" ]; then
+        # Owner local key, or legacy stored hash of one.
+        if valid_key "$saved"; then return 0; fi
         local line
         if [ -f "$KEYS_FILE" ]; then
             while IFS= read -r line; do
@@ -135,18 +162,31 @@ check_activation() {
                 [ "$(key_hash "$line")" = "$saved" ] && return 0
             done < "$KEYS_FILE"
         fi
+        remote_key_ok "$saved"
+        case $? in
+            0) return 0 ;;
+            2) echo -e "${Y}Key server unreachable - offline grace, continuing.${N}"; return 0 ;;
+            *) echo -e "${R}Your serial key expired or was revoked. Ask KOK for a new key.${N}"
+               rm -f "$ACT_FILE" ;;
+        esac
     fi
     echo -e "${Y}This server is not activated yet.${N}"
+    local k
     read -rp "Enter your KOK Serial Key: " k
     k="$(printf '%s' "$k" | tr -d ' ')"
     if valid_key "$k"; then
-        key_hash "$k" > "$ACT_FILE"; chmod 600 "$ACT_FILE"
+        printf '%s' "$k" > "$ACT_FILE"; chmod 600 "$ACT_FILE"
         echo -e "${G}Activated successfully. Thank you!${N}"
         sleep 1
-    else
-        echo -e "${R}Invalid serial key. Ask KOK for a valid key.${N}"
-        exit 1
+        return 0
     fi
+    remote_key_ok "$k"
+    case $? in
+        0) printf '%s' "$k" > "$ACT_FILE"; chmod 600 "$ACT_FILE"
+           echo -e "${G}Activated successfully. Thank you!${N}"; sleep 1 ;;
+        2) echo -e "${R}Cannot reach the key server. Check internet and try again.${N}"; exit 1 ;;
+        *) echo -e "${R}Invalid or expired serial key. Ask KOK for a valid key.${N}"; exit 1 ;;
+    esac
 }
 
 # ---------- 4. Small helpers ----------
