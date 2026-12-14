@@ -2421,7 +2421,7 @@ pam_account_banner() {
     # <br> on every line: NetMod renders the message as HTML and
     # collapses plain newlines into one wrapped paragraph (live
     # screenshot 2026-12-15); teacher's rows come from <br> breaks.
-    printf '%s\n' '<b><font color="#FFD700">✨ ACCOUNT STATUS ✨</font></b><br><br>'
+    printf '%s\n' '<b><font color="#00A651">✨ ACCOUNT STATUS ✨</font></b><br><br>'
     printf '%s\n' "👤 Username : $u<br>"
     if [ "$left" -gt 0 ]; then
         d=$(( left / 86400 )); h=$(( (left % 86400) / 3600 ))
