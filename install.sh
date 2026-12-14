@@ -53,25 +53,13 @@ chmod +x "$BASE_DIR/kok-menu.sh" "$BASE_DIR/kok-expire.sh" "$BASE_DIR/kok-limit.
 ln -sf "$BASE_DIR/kok-menu.sh" /usr/local/bin/menu
 ln -sf "$BASE_DIR/kok-genkey.sh" /usr/local/bin/kok-genkey
 
-# --- serial keys: keep existing on reinstall; prefer a local keys.txt;
-# --- otherwise generate fresh keys ON THIS SERVER (never shipped in a public repo)
-GENERATED_KEYS=0
-if [ ! -f "$CONF_DIR/keys.txt" ]; then
-    if [ -f "$SRC_DIR/keys.txt" ]; then
-        cp "$SRC_DIR/keys.txt" "$CONF_DIR/keys.txt"
-    else
-        {
-            echo "# KOK SSH MANAGER - serial keys (generated on this server at install time)"
-            for _i in 1 2 3; do
-                _a="$(tr -dc 'A-Z0-9' </dev/urandom | head -c 6)"
-                _b="$(tr -dc 'A-Z0-9' </dev/urandom | head -c 6)"
-                echo "KOK-${_a}-${_b}"
-            done
-        } > "$CONF_DIR/keys.txt"
-        GENERATED_KEYS=1
-    fi
+# --- serial keys: keep existing keys.txt on reinstall (owner local
+# --- keys). New installs activate with a key from KOK, checked
+# --- against the online key database (keys-db.txt in the repo).
+if [ ! -f "$CONF_DIR/keys.txt" ] && [ -f "$SRC_DIR/keys.txt" ]; then
+    cp "$SRC_DIR/keys.txt" "$CONF_DIR/keys.txt"
 fi
-chmod 600 "$CONF_DIR/keys.txt"
+[ -f "$CONF_DIR/keys.txt" ] && chmod 600 "$CONF_DIR/keys.txt"
 touch "$CONF_DIR/users.db"; chmod 600 "$CONF_DIR/users.db"
 
 # --- cron: hourly expiry cleanup + per-minute login-limit check + watchdog ---
@@ -95,16 +83,8 @@ echo "============================================================"
 echo " KOK SSH MANAGER v4 installed successfully."
 echo "------------------------------------------------------------"
 echo " Start it any time with:   menu"
-echo " Mint a new serial key:    kok-genkey"
-echo " Keys file (owner only):   /etc/kok-manager/keys.txt"
+echo " Activation: enter the serial key from KOK (Telegram @K0K241120)"
 echo "============================================================"
-if [ "$GENERATED_KEYS" = "1" ]; then
-    echo
-    echo " *** YOUR SERIAL KEYS (generated on this server - SAVE THEM) ***"
-    grep '^KOK-' "$CONF_DIR/keys.txt"
-    echo " More keys any time with: kok-genkey"
-    echo
-fi
 
 # --- first activation ---
 if [ ! -f "$CONF_DIR/.activated" ]; then
