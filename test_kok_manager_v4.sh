@@ -554,9 +554,9 @@ sed 's/\x1b\[[0-9;]*m//g' "$TDIR/t23.out" > "$TDIR/t23.plain"
 if grep -q 'Create New User' "$TDIR/t23.plain" && grep -q 'Protocol Manager' "$TDIR/t23.plain" \
    && grep -q 'DANGER ZONE' "$TDIR/t23.plain" && grep -q 'Uninstall Script' "$TDIR/t23.plain" \
    && grep -qF "$(printf '\033[38;5;51mCreate New User')" "$TDIR/t23.out" \
-   && grep -qF "$(printf '\033[38;5;165mProtocol Manager')" "$TDIR/t23.out" \
+   && grep -qF "$(printf '\033[38;5;46mProtocol Manager')" "$TDIR/t23.out" \
    && grep -qF "$(printf '\033[38;5;208mCloudFlare Free Domain')" "$TDIR/t23.out"; then
-  ok "T23 print_main_menu: Vivid 4 theme (bright cyan user, pink-magenta VPN, orange system)"
+  ok "T23 print_main_menu: Vivid 4B theme (bright cyan user, bright green VPN, orange system)"
 else
   notok "T23 print_main_menu (plain: $(grep -c . "$TDIR/t23.plain") lines)"
 fi
