@@ -955,7 +955,7 @@ dnstt_setup() { # $1 = preset tunnel domain (optional, from CloudFlare flow)
     mkdir -p "$DNSTT_DIR"; chmod 700 "$DNSTT_DIR"
     dnstt_log "setup start"
     local preset="${1:-}" fchoice upstream fwdlabel mode ns_domain domain mtu parent rand
-    local dnstt_ok=0 upstream_port=0 key_changed=0
+    local dnstt_ok=0 upstream_port=0 key_changed=0 backend_pending=0
     # If setup aborts after stopping systemd-resolved, put resolved back -
     # unless DNSTT itself is (still) running and needs :53. The trap runs on
     # every return from this function; the success path sets dnstt_ok=1.
@@ -1013,26 +1013,19 @@ dnstt_setup() { # $1 = preset tunnel domain (optional, from CloudFlare flow)
         upstream="127.0.0.1:8787"; upstream_port=8787; fwdlabel="V2Ray (port 8787)"
         echo -e "${C}ℹ DNSTT will forward to the V2Ray backend on 127.0.0.1:8787.${N}"
     fi
-    # Pre-flight: DNSTT must forward to something that is actually listening.
-    # A SUCCESS that forwards into nothing looks connected in SlowDNS while
-    # SSH fails (the Dec 8 symptom). If the V2Ray backend is dead, offer the
-    # SSH forward instead; if SSH is dead too, stop here.
-    if ! port_busy "$upstream_port"; then
-        if [ "$fchoice" = "2" ]; then
-            echo -e "${R}Nothing is listening on port 8787 - no V2Ray backend is running.${N}"
-            echo -e "${Y}Install X-UI first (Protocol menu -> 12), or forward to SSH instead.${N}"
-            if confirm_yn "Forward to SSH (port $(ssh_port)) instead? [y/N]: "; then
-                upstream="127.0.0.1:$(ssh_port)"; upstream_port="$(ssh_port)"; fwdlabel="SSH (port $(ssh_port))"
-                if ! port_busy "$upstream_port"; then
-                    echo -e "${R}SSH is not listening on port $upstream_port either - setup stopped.${N}"; press_enter; return
-                fi
-                echo -e "${C}ℹ DNSTT will forward to SSH on 127.0.0.1:$(ssh_port).${N}"
-            else
-                echo "Setup stopped."; press_enter; return
-            fi
-        else
-            echo -e "${R}SSH is not listening on port $upstream_port - setup stopped.${N}"; press_enter; return
-        fi
+    # Teacher-parity (2026-12-14): choosing the V2Ray backend proceeds even
+    # when nothing listens on 8787 yet - DNSTT forwards there regardless and
+    # starts passing traffic once X-UI is installed and inbound 8787 opened.
+    # Warn honestly instead of forcing the SSH forward. The SSH choice still
+    # stops when sshd is dead: forwarding to a dead SSH is never intended.
+    if [ "$fchoice" = "2" ] && ! port_busy 8787; then
+        backend_pending=1
+        echo -e "${Y}⚠ Nothing is listening on port 8787 yet - no V2Ray backend is running.${N}"
+        echo -e "${Y}DNSTT will still forward to 127.0.0.1:8787. Install X-UI (Protocol menu -> 12) and open inbound 8787 afterwards - it will start working then.${N}"
+        dnstt_log "WARN v2ray backend 8787 not listening yet, forwarding anyway"
+    fi
+    if [ "$fchoice" = "1" ] && ! port_busy "$upstream_port"; then
+        echo -e "${R}SSH is not listening on port $upstream_port - setup stopped.${N}"; press_enter; return
     fi
     if [ -n "$preset" ]; then
         domain="$(printf '%s' "$preset" | tr -d ' ' | tr 'A-Z' 'a-z')"
@@ -1155,6 +1148,9 @@ dnstt_setup() { # $1 = preset tunnel domain (optional, from CloudFlare flow)
     if systemctl is-active --quiet dnstt.service 2>/dev/null && ss -uln 2>/dev/null | awk '{print $4; print $5}' | grep -qE ':53$'; then
         dnstt_ok=1
         echo -e "${G}✅ SUCCESS: DNSTT has been installed and started!${N}"
+        if [ "$backend_pending" = "1" ]; then
+            echo -e "${Y}⚠ V2Ray backend (8787) is not up yet - DNSTT is forwarding there; open inbound 8787 in X-UI and it will work.${N}"
+        fi
         dnstt_log "SUCCESS domain=$domain forward=$fwdlabel"
         echo
         dnstt_details
