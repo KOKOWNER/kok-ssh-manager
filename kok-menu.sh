@@ -53,10 +53,10 @@ KOK_RAW="https://raw.githubusercontent.com/KOKOWNER/kok-ssh-manager/main"
 R='\033[1;31m'; G='\033[1;32m'; Y='\033[1;33m'; B='\033[1;34m'
 M='\033[1;35m'; C='\033[1;36m'; W='\033[1;37m'; N='\033[0m'
 
-# Menu theme (user picked Vivid 4 on 2026-12-14, superseding pink+blue):
-# bright cyan + pink-magenta + orange.
+# Menu theme (user picked Vivid 4 variant B on 2026-12-14, superseding
+# pink+blue): bright cyan + bright green + orange.
 TH_USER='\033[38;5;51m'   # USER MANAGEMENT labels/bars (bright cyan)
-TH_VPN='\033[38;5;165m'   # VPN & PROTOCOLS labels/bars (pink-magenta)
+TH_VPN='\033[38;5;46m'    # VPN & PROTOCOLS labels/bars (bright green)
 TH_SYS='\033[38;5;208m'   # SYSTEM SETTINGS labels/bars (orange)
 
 mkdir -p "$CONF_DIR"
