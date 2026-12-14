@@ -2418,19 +2418,21 @@ pam_account_banner() {
     l="$(echo "$row" | cut -d'|' -f5)"
     bw="$(echo "$row" | cut -d'|' -f7)"
     now=$(date +%s); left=$(( e - now ))
-    printf '%s\n' '<b><font color="#FFD700">✨ ACCOUNT STATUS ✨</font></b><br>'
-    printf '\n'
-    printf '%s\n' "👤 Username : $u"
+    # <br> on every line: NetMod renders the message as HTML and
+    # collapses plain newlines into one wrapped paragraph (live
+    # screenshot 2026-12-15); teacher's rows come from <br> breaks.
+    printf '%s\n' '<b><font color="#FFD700">✨ ACCOUNT STATUS ✨</font></b><br><br>'
+    printf '%s\n' "👤 Username : $u<br>"
     if [ "$left" -gt 0 ]; then
         d=$(( left / 86400 )); h=$(( (left % 86400) / 3600 ))
-        printf '%s\n' "📅 Expiration : $(date -d "@$e" '+%Y-%m-%d') (${d}d ${h}h)"
+        printf '%s\n' "📅 Expiration : $(date -d "@$e" '+%Y-%m-%d') (${d}d ${h}h)<br>"
     else
-        printf '%s\n' "📅 Expiration : $(date -d "@$e" '+%Y-%m-%d') (Expired)"
+        printf '%s\n' "📅 Expiration : $(date -d "@$e" '+%Y-%m-%d') (Expired)<br>"
     fi
     if [ -z "$bw" ] || [ "$bw" = "0" ]; then bwdisp="Unlimited"; else bwdisp="$(bw_used_display "$u" "$bw")"; fi
-    printf '%s\n' "📊 Bandwidth : $bwdisp"
+    printf '%s\n' "📊 Bandwidth : $bwdisp<br>"
     sess="$(who 2>/dev/null | awk -v u="$u" '$1==u' | wc -l)"
-    printf '%s\n' "🔕 Sessions : ${sess}/$([ "$l" = "0" ] && echo "∞" || echo "$l")"
+    printf '%s\n' "🔕 Sessions : ${sess}/$([ "$l" = "0" ] && echo "∞" || echo "$l")<br>"
     return 0
 }
 
