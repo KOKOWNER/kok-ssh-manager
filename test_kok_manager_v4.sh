@@ -553,10 +553,10 @@ MENU_STYLE=colour print_main_menu > "$TDIR/t23.out" 2> "$TDIR/t23.err"
 sed 's/\x1b\[[0-9;]*m//g' "$TDIR/t23.out" > "$TDIR/t23.plain"
 if grep -q 'Create New User' "$TDIR/t23.plain" && grep -q 'Protocol Manager' "$TDIR/t23.plain" \
    && grep -q 'DANGER ZONE' "$TDIR/t23.plain" && grep -q 'Uninstall Script' "$TDIR/t23.plain" \
-   && grep -qF "$(printf '\033[38;5;198mCreate New User')" "$TDIR/t23.out" \
-   && grep -qF "$(printf '\033[38;5;27mProtocol Manager')" "$TDIR/t23.out" \
-   && grep -qF "$(printf '\033[38;5;141mCloudFlare Free Domain')" "$TDIR/t23.out"; then
-  ok "T23 print_main_menu: pink+blue theme (hot pink user, royal blue VPN, violet system)"
+   && grep -qF "$(printf '\033[38;5;51mCreate New User')" "$TDIR/t23.out" \
+   && grep -qF "$(printf '\033[38;5;165mProtocol Manager')" "$TDIR/t23.out" \
+   && grep -qF "$(printf '\033[38;5;208mCloudFlare Free Domain')" "$TDIR/t23.out"; then
+  ok "T23 print_main_menu: Vivid 4 theme (bright cyan user, pink-magenta VPN, orange system)"
 else
   notok "T23 print_main_menu (plain: $(grep -c . "$TDIR/t23.plain") lines)"
 fi
@@ -742,7 +742,7 @@ printf 'dnstt.service\n' >> "$STUB_ENABLED"
 printf 'dnstt.service\n' >> "$STUB_ACTIVE"
 rm -f "$STUB_SS53"
 touch "$STUB_SS8787"
-printf '\n\nbad domain!!!\n' | dnstt_setup "" > "$TDIR/t32.out" 2> "$TDIR/t32.err"
+printf '\n\n\nbad domain!!!\n' | dnstt_setup "" > "$TDIR/t32.out" 2> "$TDIR/t32.err"
 if grep -qx 'dnstt.service' "$STUB_ACTIVE" \
    && grep -qx 'dnstt.service' "$STUB_ENABLED" \
    && grep -q 'Invalid parent domain' "$TDIR/t32.out"; then
@@ -938,20 +938,20 @@ else
 fi
 rm -rf /etc/falconproxy
 
-# ---------- T42: dnstt_setup pre-flight - dead V2Ray offers the SSH forward ----------
+# ---------- T42: dnstt_setup teacher parity - dead V2Ray still forwards to 8787 ----------
 rm -rf "$DTP_DIR" "$DNSTT_DIR"
 mkdir -p "$DNSTT_DIR"
 rm -f "$STUB_SS8787"; touch "$STUB_SS22"
 rm -f /etc/systemd/system/dnstt.service
 sed -i '/^dnstt.service$/d' "$STUB_ENABLED" "$STUB_ACTIVE" 2>/dev/null || true
-printf '\ny\n\nexample.com\n\n\n' | dnstt_setup "" > "$TDIR/t42.out" 2> "$TDIR/t42.err"
-if grep -q 'Nothing is listening on port 8787' "$TDIR/t42.out" \
+printf '\n\n\nexample.com\n\n\n' | dnstt_setup "" > "$TDIR/t42.out" 2> "$TDIR/t42.err"
+if grep -q 'Nothing is listening on port 8787 yet' "$TDIR/t42.out" \
    && grep -q 'SUCCESS: DNSTT has been installed and started' "$TDIR/t42.out" \
-   && [ "$(cat "$DNSTT_DIR/forward.txt" 2>/dev/null)" = "SSH (port 22)" ] \
+   && [ "$(cat "$DNSTT_DIR/forward.txt" 2>/dev/null)" = "V2Ray (port 8787)" ] \
    && grep -qx 'dnstt.service' "$STUB_ACTIVE"; then
-  ok "T42 dnstt_setup: dead V2Ray 8787 -> offered SSH forward, switched, SUCCESS with SSH forward"
+  ok "T42 dnstt_setup: dead V2Ray 8787 -> warned, still forwards to V2Ray, SUCCESS (teacher parity)"
 else
-  notok "T42 dnstt_setup pre-flight switch (forward: $(cat "$DNSTT_DIR/forward.txt" 2>/dev/null), out: $(tail -4 "$TDIR/t42.out" | tr '\n' ';'))"
+  notok "T42 dnstt_setup teacher-parity forward (forward: $(cat "$DNSTT_DIR/forward.txt" 2>/dev/null), out: $(tail -4 "$TDIR/t42.out" | tr '\n' ';'))"
 fi
 rm -f /etc/systemd/system/dnstt.service "$STUB_SS22"
 sed -i '/^dnstt.service$/d' "$STUB_ENABLED" "$STUB_ACTIVE" 2>/dev/null || true
@@ -962,7 +962,7 @@ touch "$STUB_SS8787"
 printf 'dnstt.service\n' >> "$STUB_ACTIVE"
 touch "$STUB_SS53OFF"
 rm -f /etc/systemd/system/dnstt.service
-printf '\n\nexample.com\n\n\n' | dnstt_setup "" > "$TDIR/t42b.out" 2> "$TDIR/t42b.err"
+printf '\n\n\nexample.com\n\n\n' | dnstt_setup "" > "$TDIR/t42b.out" 2> "$TDIR/t42b.err"
 if grep -q 'did not start' "$TDIR/t42b.out" \
    && ! grep -q 'SUCCESS: DNSTT has been installed' "$TDIR/t42b.out"; then
   ok "T42b dnstt_setup: service active but UDP :53 not listening -> honest failure, not false SUCCESS"
@@ -972,17 +972,35 @@ fi
 rm -f /etc/systemd/system/dnstt.service "$STUB_SS8787" "$STUB_SS53OFF"
 sed -i '/^dnstt.service$/d' "$STUB_ENABLED" "$STUB_ACTIVE" 2>/dev/null || true
 
-# ---------- T42c: dnstt_setup aborts when BOTH forward targets are dead ----------
+# ---------- T42c: dnstt_setup aborts when SSH choice + SSH dead ----------
 rm -rf "$DNSTT_DIR"; mkdir -p "$DNSTT_DIR"
 rm -f "$STUB_SS22" "$STUB_SS8787" "$DNSTT_DIR/domain.txt"
 printf '1\n' | dnstt_setup "" > "$TDIR/t42c.out" 2> "$TDIR/t42c.err"
 if grep -q 'SSH is not listening on port 22' "$TDIR/t42c.out" \
    && ! grep -q 'parent domain' "$TDIR/t42c.out" \
    && [ ! -f "$DNSTT_DIR/domain.txt" ]; then
-  ok "T42c dnstt_setup: SSH forward dead too -> setup stopped before any domain/key work"
+  ok "T42c dnstt_setup: SSH choice + SSH dead -> setup stopped before any domain/key work"
 else
-  notok "T42c dnstt_setup both-dead path (out: $(tail -3 "$TDIR/t42c.out" | tr '\n' ';'))"
+  notok "T42c dnstt_setup ssh-dead path (out: $(tail -3 "$TDIR/t42c.out" | tr '\n' ';'))"
 fi
+
+# ---------- T42d: dnstt_setup custom V2Ray backend port (teacher parity) ----------
+rm -rf "$DNSTT_DIR"; mkdir -p "$DNSTT_DIR"
+rm -f "$STUB_SS8787"
+rm -f /etc/systemd/system/dnstt.service
+sed -i '/^dnstt.service$/d' "$STUB_ENABLED" "$STUB_ACTIVE" 2>/dev/null || true
+printf '2\n9999\n\nexample.com\n\n\n' | dnstt_setup "" > "$TDIR/t42d.out" 2> "$TDIR/t42d.err"
+if grep -q 'Nothing is listening on port 9999 yet' "$TDIR/t42d.out" \
+   && grep -q 'SUCCESS: DNSTT has been installed and started' "$TDIR/t42d.out" \
+   && [ "$(cat "$DNSTT_DIR/forward.txt" 2>/dev/null)" = "V2Ray (port 9999)" ] \
+   && grep -q '127.0.0.1:9999' /etc/systemd/system/dnstt.service \
+   && grep -qx 'dnstt.service' "$STUB_ACTIVE"; then
+  ok "T42d dnstt_setup: custom backend port 9999 typed in -> forwards there, SUCCESS (teacher parity)"
+else
+  notok "T42d dnstt_setup custom port (forward: $(cat "$DNSTT_DIR/forward.txt" 2>/dev/null), out: $(tail -4 "$TDIR/t42d.out" | tr '\n' ';'))"
+fi
+rm -f /etc/systemd/system/dnstt.service
+sed -i '/^dnstt.service$/d' "$STUB_ENABLED" "$STUB_ACTIVE" 2>/dev/null || true
 
 # ---------- T43: dnstt_setup key regeneration re-syncs the DT Proxy key ----------
 rm -rf "$DNSTT_DIR" "$DTP_DIR"
@@ -997,7 +1015,7 @@ touch "$STUB_SS8787"
 printf 'kok-dtproxy.service\n' >> "$STUB_ACTIVE"
 rm -f /etc/systemd/system/dnstt.service
 sed -i '/^dnstt.service$/d' "$STUB_ENABLED" "$STUB_ACTIVE" 2>/dev/null || true
-printf '\n\nexample.com\n\n1\n' | dnstt_setup "" > "$TDIR/t43.out" 2> "$TDIR/t43.err"
+printf '\n\n\nexample.com\n\n1\n' | dnstt_setup "" > "$TDIR/t43.out" 2> "$TDIR/t43.err"
 if [ "$(cat "$DTP_DIR/server.key" 2>/dev/null)" = "$(cat "$DNSTT_DIR/server.key" 2>/dev/null)" ] \
    && [ "$(cat "$DTP_DIR/server.pub" 2>/dev/null)" = "$(cat "$DNSTT_DIR/server.pub" 2>/dev/null)" ] \
    && [ "$(cat "$DTP_DIR/server.key" 2>/dev/null)" != "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc" ] \
@@ -1048,7 +1066,7 @@ touch "$STUB_SS8787"
 printf 'systemd-resolved\n' >> "$STUB_ACTIVE"
 printf 'systemd-resolved\n' >> "$STUB_ENABLED"
 rm -f "$DNSTT_DIR/.resolved_stopped"
-printf '\n\nbad domain!!!\n' | dnstt_setup "" > "$TDIR/t45a.out" 2> "$TDIR/t45a.err"
+printf '\n\n\nbad domain!!!\n' | dnstt_setup "" > "$TDIR/t45a.out" 2> "$TDIR/t45a.err"
 if grep -qx 'systemd-resolved' "$STUB_ACTIVE" \
    && [ ! -f "$DNSTT_DIR/.resolved_stopped" ] \
    && grep -q 'Invalid parent domain' "$TDIR/t45a.out"; then
@@ -1064,7 +1082,7 @@ printf 'systemd-resolved\n' >> "$STUB_ACTIVE"
 printf 'dnstt.service\n' >> "$STUB_ACTIVE"
 printf 'dnstt.service\n' >> "$STUB_ENABLED"
 rm -f "$DNSTT_DIR/.resolved_stopped"
-printf '\n\nbad domain!!!\n' | dnstt_setup "" > "$TDIR/t45b.out" 2> "$TDIR/t45b.err"
+printf '\n\n\nbad domain!!!\n' | dnstt_setup "" > "$TDIR/t45b.out" 2> "$TDIR/t45b.err"
 if ! grep -qx 'systemd-resolved' "$STUB_ACTIVE" \
    && [ -f "$DNSTT_DIR/.resolved_stopped" ] \
    && grep -qx 'dnstt.service' "$STUB_ACTIVE"; then
@@ -1082,7 +1100,7 @@ printf 'systemd-resolved\n' >> "$STUB_ACTIVE"
 printf 'systemd-resolved\n' >> "$STUB_ENABLED"
 rm -f /etc/systemd/system/dnstt.service
 sed -i '/^dnstt.service$/d' "$STUB_ENABLED" "$STUB_ACTIVE" 2>/dev/null || true
-printf '\n\nexample.com\n\n\n' | dnstt_setup "" > "$TDIR/t45c.out" 2> "$TDIR/t45c.err"
+printf '\n\n\nexample.com\n\n\n' | dnstt_setup "" > "$TDIR/t45c.out" 2> "$TDIR/t45c.err"
 if ! grep -qx 'systemd-resolved' "$STUB_ACTIVE" \
    && grep -q 'SUCCESS: DNSTT has been installed and started' "$TDIR/t45c.out" \
    && grep -qx 'dnstt.service' "$STUB_ACTIVE"; then
