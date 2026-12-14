@@ -2264,7 +2264,27 @@ banner_apply() {
 # yellow ACCOUNT STATUS, screenshot 2026-12-15) but shows 256-colour
 # codes as literal text. Lines centred; HTML sizes dropped.
 banner_colour_kok() {
-    # $1 = plain | colour
+    # $1 = plain | colour | html
+    # html = user's own HTML design verbatim (he asked 2026-12-15:
+    # colour via HTML <font> tags, which NetMod/HTTP Custom render).
+    if [ "${1:-colour}" = "html" ]; then
+        cat > "$BANNER_FILE" <<'EOF'
+<b><font color="#E60026" size="7">『 𝐊Ø.𝐊 』</font></b><br>
+<b><font color="#D4AF37" size="6">PREMIUM VPN SERVICE</font></b><br>
+<b><font color="#D4AF37" size="5">━━━━━━━━━━━━━━━━━━</font></b><br><br>
+<b><font color="#00C878" size="7">THANK YOU</font></b><br>
+<b><font color="#00C878" size="6">FOR USING OUR SERVICE</font></b><br><br>
+<b><font color="#00C878" size="5">We Appreciate Your Support</font></b><br>
+<b><font color="#00C878" size="5">Enjoy Your Premium Experience</font></b><br><br>
+<b><font color="#D4AF37" size="6">OFFICIAL TELEGRAM</font></b><br>
+<b><font color="#E60026" size="7">@K0K241120</font></b><br><br>
+<b><font color="#D4AF37" size="5">━━━━━━━━━━━━━━━━━━</font></b><br>
+<b><font color="#00C878" size="6">THANK YOU FOR YOUR TRUST</font></b><br>
+<b><font color="#D4AF37" size="5">KØ.K — PREMIUM EXPERIENCE</font></b>
+EOF
+        chmod 644 "$BANNER_FILE"
+        return 0
+    fi
     local esc=$'\033' c1 c2 c3 c4 c5 rst
     if [ "${1:-colour}" = "plain" ]; then
         c1=""; c2=""; c3=""; c4=""; c5=""; rst=""
@@ -2297,8 +2317,36 @@ banner_custom_colour() {
     local esc=$'\033' line pick pick_t pending="" have_pending=0 i=0 code style="${1:-colour}"
     # Basic ANSI only - NetMod renders these; 256-colour codes show as text.
     local cols=("1;33" "1;36" "1;32" "1;35" "1;36" "1;34")
+    # Plain/HTML: lines written verbatim (HTML paste keeps its tags);
+    # two empty lines finish, one empty line is a blank banner line.
+    if [ "$style" = "plain" ] || [ "$style" = "html" ]; then
+        local blanks=0
+        echo -e "${W}Type or paste your banner. Two empty lines = finish.${N}"
+        : > "$BANNER_FILE.tmp"
+        while IFS= read -rp "> " line; do
+            if [ -z "$line" ]; then
+                blanks=$((blanks + 1))
+                [ "$blanks" -ge 2 ] && break
+                continue
+            fi
+            if [ "$blanks" = "1" ] && [ "$i" -gt 0 ]; then
+                printf '\n' >> "$BANNER_FILE.tmp"
+            fi
+            blanks=0
+            printf '%s\n' "$line" >> "$BANNER_FILE.tmp"
+            i=$((i + 1))
+        done
+        if [ "$i" -eq 0 ]; then
+            rm -f "$BANNER_FILE.tmp"
+            echo "Cancelled."
+            return 1
+        fi
+        mv "$BANNER_FILE.tmp" "$BANNER_FILE"
+        chmod 644 "$BANNER_FILE"
+        return 0
+    fi
     echo -e "${W}Type or paste your banner lines. Empty line = finish.${N}"
-    [ "$style" = "colour" ] && echo -e "${W}Colour per line: 1=Red 2=Yellow 3=Green 4=Cyan 5=Pink 6=Blue 7=White 0=Auto (paste = auto)${N}"
+    echo -e "${W}Colour per line: 1=Red 2=Yellow 3=Green 4=Cyan 5=Pink 6=Blue 7=White 0=Auto (paste = auto)${N}"
     : > "$BANNER_FILE.tmp"
     while :; do
         if [ "$have_pending" = "1" ]; then
@@ -2342,22 +2390,27 @@ banner_custom_colour() {
     chmod 644 "$BANNER_FILE"
 }
 
-# Ask plain vs colour; echoes the choice. Colour uses basic ANSI
-# codes, which NetMod renders (256-colour codes show as literal text).
+# Ask banner style; echoes plain | colour | html. Colour = basic ANSI
+# codes; html = <font color> tags (user's preferred format 2026-12-15).
 banner_style_prompt() {
     local bs
     echo -e "${W}Banner style:${N}" >&2
     echo -e " ${W}[1]${N} Plain text (no colour)" >&2
-    echo -e " ${W}[2]${N} Colour (shows in NetMod / HTTP Injector)" >&2
-    read -rp " Choose [2]: " bs
-    if [ "$bs" = "1" ]; then echo "plain"; else echo "colour"; fi
+    echo -e " ${W}[2]${N} Colour (ANSI codes)" >&2
+    echo -e " ${W}[3]${N} HTML Colour (<font color> tags, NetMod / HTTP Custom)" >&2
+    read -rp " Choose [3]: " bs
+    case "$bs" in
+        1) echo "plain" ;;
+        2) echo "colour" ;;
+        *) echo "html" ;;
+    esac
 }
 
 # Account Status banner (user asked 2026-12-15, like his teacher's):
 # shown at login via PAM (pam_exec stdout), per-user info, NO password.
-# Basic ANSI yellow header - NetMod renders basic codes.
+# HTML colour header (user's preferred format); rest plain like teacher.
 pam_account_banner() {
-    local u="${PAM_USER:-}" row e l bw now left d h sess bwdisp esc=$'\033'
+    local u="${PAM_USER:-}" row e l bw now left d h sess bwdisp
     [ -z "$u" ] && return 0
     row="$(db_get "$u" 2>/dev/null)"
     [ -z "$row" ] && return 0
@@ -2365,7 +2418,7 @@ pam_account_banner() {
     l="$(echo "$row" | cut -d'|' -f5)"
     bw="$(echo "$row" | cut -d'|' -f7)"
     now=$(date +%s); left=$(( e - now ))
-    printf '%s\n' "${esc}[1;33m✨ ACCOUNT STATUS ✨${esc}[0m"
+    printf '%s\n' '<b><font color="#FFD700">✨ ACCOUNT STATUS ✨</font></b><br>'
     printf '\n'
     printf '%s\n' "👤 Username : $u"
     if [ "$left" -gt 0 ]; then
